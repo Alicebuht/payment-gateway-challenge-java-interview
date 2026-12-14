@@ -71,6 +71,31 @@ normal tests still need no bank simulator or Docker. The shared Jackson mapper a
 extra values or garbage after a JSON document. See [the review decisions](docs/decisions.md#d9---fix-the-p1-review-findings)
 for the dependency choice and the limits of this verification.
 
+## Bank client configuration
+
+P2 implements and tests the acquiring bank client. The POST payment route and orchestration
+are the next implementation phase; the gateway still exposes its existing retrieval route.
+
+| Property | Environment override | Default |
+| --- | --- | --- |
+| `bank.base-url` | `BANK_BASE_URL` | `http://localhost:8080` |
+| `bank.connect-timeout` | `BANK_CONNECT_TIMEOUT` | `2s` |
+| `bank.read-timeout` | `BANK_READ_TIMEOUT` | `5s` |
+
+The client appends `/payments` to the base URL, including any configured base path. Use an
+HTTP(S) URL without credentials, query, or fragment. Timeouts accept duration units such as
+`250ms` or `5s` and must be between 1ms and 2147483647ms; invalid settings fail startup.
+The gateway remains on port 8090. Requests are not automatically retried.
+
+Run the bank tests without Docker or a live simulator:
+
+```powershell
+.\gradlew.bat test --tests '*AcquiringBankClientTest' --tests '*BankClientPropertiesTest'
+```
+
+Select JDK 17 as described above. See [the transport decisions](docs/decisions.md#d10---p2-transport-configuration-and-safe-technical-failures)
+for response validation, failure categories, and handling of sensitive data.
+
 ## Template structure
 
 src/ - A skeleton SpringBoot Application

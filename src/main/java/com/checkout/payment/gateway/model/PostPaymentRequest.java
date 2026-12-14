@@ -21,6 +21,7 @@ public record PostPaymentRequest(
     Integer expiryMonth,
     @JsonProperty("expiry_year")
     @NotNull(message = "is required")
+    @Max(value = 9999, message = "must be no later than 9999")
     Integer expiryYear,
     @NotNull(message = "is required")
     @Pattern(regexp = "GBP|USD|EUR", message = "must be GBP, USD, or EUR")

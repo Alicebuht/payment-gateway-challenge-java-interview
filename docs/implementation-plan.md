@@ -170,6 +170,8 @@ exercise one complete POST -> stored result -> GET flow through the application 
 | Invalid POST | HTTP 400, `Rejected`, no ID, no bank interactions, no save, no sensitive echo | MockMvc + service |
 | Bank request | Exact field names, full synthetic PAN, string CVV, `MM/YYYY`, integer amount | Bank client |
 | Bank result | True -> Authorized; false with empty authorization code -> Declined | Bank client + service |
+| Bank response validity | HTTP 200 only; actual boolean decision; authorized code required; malformed/coerced/trailing JSON rejected | Bank client |
+| Bank configuration | Configured base path preserved; positive finite connect/read timeouts; unsafe URL or unlimited/overflowed timeout fails startup | Configuration + bank client |
 | Technical failure | 503/connect failure -> 503; timeout -> 504; bank 400/other errors or invalid body -> 502; no save/retry | Client + HTTP mapping |
 | Round trip | Both final outcomes retrievable with matching ID and all required safe fields | Application integration |
 | Last four | Synthetic card ending `0001` returns the string `"0001"` on POST and GET | Application integration |
