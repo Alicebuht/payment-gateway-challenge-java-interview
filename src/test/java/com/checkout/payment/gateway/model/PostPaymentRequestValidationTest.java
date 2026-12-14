@@ -94,6 +94,7 @@ class PostPaymentRequestValidationTest {
   @ParameterizedTest
   @CsvSource({"1, 2026, false", "6, 2026, false", "7, 2026, true", "12, 2026, true",
       "1, 2027, true", "12, 2025, false", "1, 0, false", "1, -1, false",
+      "12, 9999, true", "1, 10000, false", "1, 999999999, false",
       "1, 2147483647, false", "1, -2147483648, false"})
   void validatesExpiryAsACombinedFutureMonth(int month, int year, boolean valid) {
     assertThat(validator.validate(

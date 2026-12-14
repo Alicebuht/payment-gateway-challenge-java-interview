@@ -13,6 +13,14 @@
     <Bug pattern="EI_EXPOSE_REP2"/>
   </Match>
 
+  <!-- The configured Spring HTTP client is shared deliberately and never exposed by the bank client. -->
+  <Match>
+    <Class name="com.checkout.payment.gateway.bank.AcquiringBankClient"/>
+    <Method name="&lt;init&gt;"
+      params="org.springframework.web.client.RestTemplate,com.checkout.payment.gateway.configuration.BankClientProperties"/>
+    <Bug pattern="EI_EXPOSE_REP2"/>
+  </Match>
+
   <!-- Raw HTTP is required for malformed-trailer tests; both server and client use loopback. -->
   <Match>
     <Class name="com.checkout.payment.gateway.configuration.TomcatRequestParsingTest"/>

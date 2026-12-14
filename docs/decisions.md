@@ -1,8 +1,8 @@
 # Design decisions and assumptions
 
-Status: P1 models, validation, JSON configuration, and retrieval migration are implemented.
-POST processing, bank integration, and HTTP rejection handling remain planned. See
-[progress](progress.md) for verification and the next task.
+Status: P1 models, validation, JSON configuration, and retrieval migration are implemented,
+along with the P2 acquiring bank client. POST processing and HTTP rejection/error handling
+remain planned. See [progress](progress.md) for verification and the next task.
 These decisions resolve gaps in the supplied assignment. They are not additional requirements
 from Checkout.com. Change a decision when the requirements or evidence warrant it, and update
 its tests and documentation together. A separate approval ceremony is not needed for each choice.
@@ -82,7 +82,8 @@ creation attempt and has no payment ID or retrieval record.
 - Interpret the expiry requirement literally: `YearMonth(expiry)` must be strictly after
   `YearMonth.now(clock)`. Reject the current month; allow a later month in the current year.
   Use a UTC `Clock` bean and fixed clocks in tests. Reject invalid or unrepresentable years
-  as client errors. This assumption excludes cards expiring in the current month.
+  as client errors. P2 additionally caps the year at 9999 to fit the bank's four-digit year
+  format. This assumption excludes cards expiring in the current month.
 - Choose strictly positive amounts representable by Java `long` (1 to 9223372036854775807)
   in minor units. No decimal conversion or floating-point arithmetic is needed. Positivity
   and the upper bound are assumptions: the assignment specifies only a required integer.
@@ -98,10 +99,12 @@ or invalid-range months are left to field constraints; unsupported years produce
 failure. Expiry failures are class-level violations, so the future HTTP error mapper must
 include global validation errors as well as field errors.
 
-`JacksonConfiguration` rejects scalar coercion for integer and textual types through Boot's
-shared mapper customizer. This also applies to future bank DTOs. Missing/null fields remain
-null for Bean Validation to reject. This uses the existing Jackson support without custom
-deserializers. Binding and validation are tested separately until POST is introduced in P3.
+`JacksonConfiguration` rejects scalar coercion for integer, textual, and boolean types through
+Boot's shared mapper customizer. P2 requires an actual JSON boolean for the bank's `authorized`
+flag; strings and numbers cannot become an authorization decision. Missing/null request fields
+remain null for Bean Validation to reject; the bank client rejects a missing/null decision.
+This uses the existing Jackson support without custom deserializers. Binding and validation
+are tested separately until POST is introduced in P3.
 
 ## D4 - Safe payment storage
 
@@ -146,10 +149,11 @@ Format expiry as zero-padded `MM/YYYY`, using a stable locale. Default the confi
 base URL to `http://localhost:8080`; keep the gateway at its existing port 8090. Configure
 connect and read timeouts, initially 2 seconds and 5 seconds respectively.
 
-Require a valid JSON bank response with a boolean `authorized`. Map true to `Authorized`
-and false to `Declined`. Require a nonblank `authorization_code` for an authorized result;
-allow the simulator's empty code for a decline. The bank code is not part of the gateway
-response or the stored payment. Do not reproduce the card-ending simulator logic in code.
+Require HTTP 200 and a valid JSON bank response with a boolean `authorized`. Map true to
+`Authorized` and false to `Declined`. Require a nonblank `authorization_code` for an authorized result;
+allow an empty, null, or absent code for a decline. Ignore additional bank response fields.
+The bank code is not part of the gateway response or the stored payment. Do not reproduce
+the card-ending simulator logic in code.
 
 Store and return a payment only after a definitive, valid bank response. No technical failure
 is converted into a decline. Do not automatically retry: a timeout can leave the actual bank
@@ -256,6 +260,13 @@ HTTP solely to its own server bound to `127.0.0.1` on a random port, with no car
 HTTP is necessary to construct trailers that a normal HTTP client would refuse to send.
 The unencrypted-socket detector remains enabled for production code and every other method.
 
+P2 adds one constructor-specific `EI_EXPOSE_REP2` filter for the bank client's injected
+`RestTemplate`. This is the application's deliberately shared, configured HTTP client; the
+bank client neither exposes it nor mutates its settings. Keep all other representation
+exposure checks enabled. The bank client is final to prevent subclass finalizers from
+accessing a partially initialized object if URL construction fails. URI scheme checks use
+an ASCII case-insensitive HTTP(S) pattern rather than Unicode case folding.
+
 Sources: [Gradle Checkstyle integration](https://docs.gradle.org/8.2.1/userguide/checkstyle_plugin.html),
 [SpotBugs Gradle integration](https://github.com/spotbugs/spotbugs-gradle-plugin),
 [FindSecBugs](https://find-sec-bugs.github.io/),
@@ -289,6 +300,75 @@ customizer. Field validation alone cannot inspect unread bytes. Tests reject a s
 array, scalar, or invalid text after the payment object and preserve legal trailing whitespace.
 The single-document rule will also apply to the bank response DTOs introduced in P2.
 
-F3: correct the handoff's stale Git snapshot. P1 is already committed at `c55bcf6`; these
-review fixes are subsequent working-tree changes. Inspect Git again before each session;
-the progress document records a snapshot and cannot track later user commits automatically.
+F3: correct the handoff's stale Git snapshot. At review time, P1 was already committed at
+`c55bcf6`; the review fixes were subsequent working-tree changes. Those fixes are now committed
+at `f4a1209` and included in the `dev` merge `1155874` used as the P2 baseline. Inspect Git again
+before each session; the progress document is a snapshot and cannot track later user commits.
+
+## D10 - P2 transport configuration and safe technical failures
+
+`AcquiringBankClient` owns the bank interaction and package-private wire records. It accepts
+a request that has already passed gateway validation and returns only a final `PaymentStatus`.
+Validation at the POST boundary and payment creation remain P3 responsibilities. Expiry is
+formatted with `Locale.ROOT`; PAN and CVV remain strings, and amounts remain integral `long`
+values. Both wire records redact their string output. The P2 review adds a year limit of
+9999 to request validation: a larger representable `YearMonth` would exceed `MM/YYYY` even
+though it is in the future. Boundary tests cover 9999, 10000, and the maximum `YearMonth` year.
+
+Bind `bank.base-url`, `bank.connect-timeout`, and `bank.read-timeout` through immutable
+`BankClientProperties`. Defaults remain localhost:8080, 2 seconds, and 5 seconds; environment
+overrides are `BANK_BASE_URL`, `BANK_CONNECT_TIMEOUT`, and `BANK_READ_TIMEOUT`. Append
+`/payments` while retaining a configured base path. Fail startup for a non-HTTP(S) URL,
+credentials, query, fragment, invalid port, or a timeout outside 1-2147483647 milliseconds.
+Zero and sub-millisecond durations must not become the transport's unlimited timeout.
+
+Use the existing Boot `RestTemplateBuilder` with `SimpleClientHttpRequestFactory` and output
+streaming enabled. This keeps the configured mapper/customizers and selects a known transport
+whose streamed POST cannot be automatically replayed for authentication or redirection.
+The client makes one request and configures no retries. This is important because a timeout
+does not prove the bank failed to charge the card. See the
+[Spring 6.0.13 request-factory contract](https://docs.spring.io/spring-framework/docs/6.0.13/javadoc-api/org/springframework/http/client/SimpleClientHttpRequestFactory.html#setOutputStreaming(boolean)).
+
+Translate failures to `BankClientException` with a safe fixed message and a `Reason`:
+
+| Reason | Bank condition | Planned gateway HTTP status in P4 |
+| --- | --- | --- |
+| `UNAVAILABLE` | HTTP 503 or non-timeout connection/I/O failure | 503 |
+| `TIMEOUT` | Connect/read timeout, including a wrapped timeout cause | 504 |
+| `INVALID_RESPONSE` | Other HTTP statuses, malformed body/header, conversion failure, invalid decision or authorized code | 502 |
+
+An upstream HTTP 504 belongs to `INVALID_RESPONSE`; `TIMEOUT` identifies a local transport
+timeout, as distinguished in D6. A valid bank decline remains a normal result. Require HTTP
+200 even when another status has an otherwise valid response body. Successful responses must
+use a supported JSON content type and contain exactly one JSON document.
+
+Do not attach upstream exceptions as causes or retain their bodies: their messages, causes,
+and conversion diagnostics can contain PAN/CVV. Fixed reasons still support HTTP mapping and
+operational classification without exposing raw payment data. No bank code or response body
+is retained after the decision. There is no client logging or persistence.
+
+Use `MockRestServiceServer` with the production configuration for contract, strict response,
+error classification, single-attempt, and redaction tests. Separate configuration-binding
+tests reject unsafe URLs and unlimited/overflowed timeouts. These tests need no Docker or
+live bank. They verify the client boundary; POST orchestration and public error responses
+remain P3/P4, and the supplied simulator smoke check remains P5.
+
+## D11 - P2 response-reading failures
+
+The P2 review reproduced two gaps in the bank client's exception boundary. Spring 6.0.13
+can throw `NumberFormatException` while parsing a malformed or overflowing `Content-Length`,
+including the raw header value in its message. It can also wrap a response-body read timeout
+in a general `RestClientException` during JSON conversion, bypassing the transport-specific
+handler.
+
+Normalize numeric-header parsing failures to a sanitized `INVALID_RESPONSE`. Inspect timeout
+causes in conversion failures before discarding the upstream exception, returning `TIMEOUT`
+when appropriate. Preserve the existing HTTP-status precedence, including HTTP 503 as
+`UNAVAILABLE` and upstream HTTP 504 as `INVALID_RESPONSE`. Catch the known parsing exception;
+avoid a blanket `RuntimeException` handler that could hide programming defects.
+
+Regression tests cover malformed, overflowing, and sensitive header values, and timeouts
+after partial JSON or while checking the end of a complete JSON document. They use the
+production mapper with deterministic response streams, assert exactly one attempt, and
+require safe exception output without raw causes. No retries, dependencies, or analysis
+exclusions are added. See [progress](progress.md) for the actual verification results.
