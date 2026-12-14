@@ -71,10 +71,22 @@ normal tests still need no bank simulator or Docker. The shared Jackson mapper a
 extra values or garbage after a JSON document. See [the review decisions](docs/decisions.md#d9---fix-the-p1-review-findings)
 for the dependency choice and the limits of this verification.
 
-## Bank client configuration
+## Payment API
 
-P2 implements and tests the acquiring bank client. The POST payment route and orchestration
-are the next implementation phase; the gateway still exposes its existing retrieval route.
+| Route | Behavior |
+| --- | --- |
+| `POST /payment` | Validates the request, calls the bank once, stores an authorized or declined outcome, and returns HTTP 201 with `Location: /payment/{id}`. |
+| `GET /payment/{id}` | Returns the stored safe payment details without calling the bank. |
+
+The [request and response examples](docs/decisions.md#d2---gateway-http-and-json-contract)
+define the JSON fields. Stored/returned payments contain a gateway UUID, status, last four
+digits, expiry month/year, currency, and amount. Full card numbers, CVVs, and bank codes stay
+out of storage and responses. Records are held in memory and disappear when the app restarts.
+
+Invalid payment bodies currently return a safe generic HTTP 400. The complete rejection and
+technical-error response contract is the next phase; see [progress](docs/progress.md).
+
+## Bank client configuration
 
 | Property | Environment override | Default |
 | --- | --- | --- |
