@@ -1,8 +1,7 @@
 # Payment gateway implementation plan
 
 Phases P1 through P5 cover the original take-home. P6 and P7 record
-review follow-ups. See [design decisions](decisions.md) for the reasoning and
-[progress](progress.md) for the latest verification.
+review follow-ups. See [design decisions](decisions.md) for the reasoning.
 
 ## Requirements from the supplied assignment
 

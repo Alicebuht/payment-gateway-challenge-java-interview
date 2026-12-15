@@ -3,7 +3,7 @@
 ## Read first
 
 This is the Java Checkout.com payment gateway take-home assessment. Use the latest user
-request to determine scope; `docs/progress.md` records the state left by the previous session.
+request to determine scope;
 
 - [Implementation plan](docs/implementation-plan.md): requirements, slices, and acceptance checks.
 - [Design decisions](docs/decisions.md): planned API contract, assumptions, and tradeoffs.
