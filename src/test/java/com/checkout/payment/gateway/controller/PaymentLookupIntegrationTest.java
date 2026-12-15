@@ -11,10 +11,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
-import ch.qos.logback.core.read.ListAppender;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.repository.PaymentsRepository;
+import com.checkout.payment.gateway.support.CapturingAppender;
 import com.checkout.payment.gateway.support.PaymentTestConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,6 +48,7 @@ import org.springframework.web.client.RestTemplate;
     // The test caller's wire diagnostics are separate from gateway/server logging.
     "logging.level.jdk.internal.httpclient.debug=INFO"})
 @Import(PaymentTestConfiguration.class)
+@SpyBean(PaymentsRepository.class)
 class PaymentLookupIntegrationTest {
 
   private static final String CARD_NUMBER = "0000000000000001";
@@ -56,14 +57,19 @@ class PaymentLookupIntegrationTest {
 
   @LocalServerPort
   private int port;
-  @Autowired
-  private ObjectMapper objectMapper;
-  @Autowired
-  private RestTemplate restTemplate;
-  @SpyBean
-  private PaymentsRepository repository;
+  private final ObjectMapper objectMapper;
+  private final RestTemplate restTemplate;
+  private final PaymentsRepository repository;
 
   private MockRestServiceServer bank;
+
+  @Autowired
+  PaymentLookupIntegrationTest(ObjectMapper objectMapper, RestTemplate restTemplate,
+      PaymentsRepository repository) {
+    this.objectMapper = objectMapper;
+    this.restTemplate = restTemplate;
+    this.repository = repository;
+  }
 
   @BeforeEach
   void setUp() {
@@ -179,7 +185,7 @@ class PaymentLookupIntegrationTest {
     Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
     Logger logger = (Logger) LoggerFactory.getLogger(parent);
     Level previousLevel = logger.getLevel();
-    ListAppender<ILoggingEvent> events = new ListAppender<>();
+    CapturingAppender events = new CapturingAppender();
     events.start();
     root.addAppender(events);
     logger.setLevel(level);
@@ -192,10 +198,7 @@ class PaymentLookupIntegrationTest {
       }
       HttpResponse<String> response = CLIENT.send(request.build(),
           HttpResponse.BodyHandlers.ofString());
-      List<ILoggingEvent> captured;
-      synchronized (events) {
-        captured = List.copyOf(events.list);
-      }
+      List<ILoggingEvent> captured = events.snapshot();
       if (level == Level.DEBUG || level == Level.TRACE) {
         assertThat(captured).anySatisfy(event -> {
           assertThat(event.getLoggerName()).startsWith("org.springframework.web");

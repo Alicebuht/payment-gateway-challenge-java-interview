@@ -17,8 +17,9 @@ public class ApplicationConfiguration {
     return Clock.systemUTC();
   }
 
-  @Bean
-  public RestTemplate restTemplate(RestTemplateBuilder builder, BankClientProperties properties) {
+  @Bean("bankRestTemplate")
+  public RestTemplate bankRestTemplate(RestTemplateBuilder builder,
+      BankClientProperties properties) {
     return builder
         .requestFactory(() -> {
           SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();

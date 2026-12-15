@@ -4,11 +4,15 @@ import com.checkout.payment.gateway.bank.BankClientException.Reason;
 import com.checkout.payment.gateway.configuration.BankClientProperties;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
+import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.Locale;
+import javax.net.ssl.SSLHandshakeException;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -28,7 +32,8 @@ public final class AcquiringBankClient {
   private final RestTemplate restTemplate;
   private final URI paymentsUri;
 
-  public AcquiringBankClient(RestTemplate restTemplate, BankClientProperties properties) {
+  public AcquiringBankClient(@Qualifier("bankRestTemplate") RestTemplate restTemplate,
+      BankClientProperties properties) {
     this.restTemplate = restTemplate;
     this.paymentsUri = UriComponentsBuilder.fromUri(properties.baseUrl())
         .pathSegment("payments").build(true).toUri();
@@ -48,7 +53,12 @@ public final class AcquiringBankClient {
           new HttpEntity<>(bankRequest, headers), BankPaymentResponse.class);
       return paymentStatus(response);
     } catch (ResourceAccessException exception) {
-      throw new BankClientException(isTimeout(exception) ? Reason.TIMEOUT : Reason.UNAVAILABLE);
+      if (isTimeout(exception)) {
+        throw new BankClientException(Reason.TIMEOUT);
+      }
+      // Other I/O failures may follow receipt by the bank; do not call them an outage.
+      throw new BankClientException(isConnectionFailure(exception)
+          ? Reason.UNAVAILABLE : Reason.INVALID_RESPONSE);
     } catch (RestClientResponseException exception) {
       throw new BankClientException(exception.getStatusCode().value() == 503
           ? Reason.UNAVAILABLE : Reason.INVALID_RESPONSE);
@@ -73,6 +83,16 @@ public final class AcquiringBankClient {
   private static boolean isTimeout(Throwable exception) {
     for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
       if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isConnectionFailure(Throwable exception) {
+    for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+      if (cause instanceof ConnectException || cause instanceof UnknownHostException
+          || cause instanceof SSLHandshakeException) {
         return true;
       }
     }

@@ -19,11 +19,13 @@ import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -273,7 +275,12 @@ class AcquiringBankClientTest {
         Arguments.of(new ConnectException("refused"), Reason.UNAVAILABLE),
         Arguments.of(new UnknownHostException("unresolved"), Reason.UNAVAILABLE),
         Arguments.of(new SSLHandshakeException("untrusted certificate"), Reason.UNAVAILABLE),
-        Arguments.of(new IOException("bank-secret " + CARD_NUMBER + " " + CVV), Reason.UNAVAILABLE),
+        Arguments.of(new IOException("wrapper", new ConnectException("refused")),
+            Reason.UNAVAILABLE),
+        Arguments.of(new IOException("bank-secret " + CARD_NUMBER + " " + CVV),
+            Reason.INVALID_RESPONSE),
+        Arguments.of(new EOFException("response lost"), Reason.INVALID_RESPONSE),
+        Arguments.of(new SocketException("connection reset"), Reason.INVALID_RESPONSE),
         Arguments.of(new SocketTimeoutException("deadline"), Reason.TIMEOUT),
         Arguments.of(new IOException("wrapper", new SocketTimeoutException("nested")),
             Reason.TIMEOUT),

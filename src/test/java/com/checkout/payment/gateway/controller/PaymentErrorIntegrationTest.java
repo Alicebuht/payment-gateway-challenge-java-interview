@@ -18,6 +18,7 @@ import com.checkout.payment.gateway.support.PaymentTestConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
@@ -55,6 +56,7 @@ import org.springframework.web.client.RestTemplate;
 @SpringBootTest(properties = "bank.base-url=http://localhost:8080")
 @AutoConfigureMockMvc
 @Import(PaymentTestConfiguration.class)
+@SpyBean(PaymentsRepository.class)
 @ExtendWith(OutputCaptureExtension.class)
 class PaymentErrorIntegrationTest {
 
@@ -69,16 +71,21 @@ class PaymentErrorIntegrationTest {
       "{\"authorized\":true,\"authorization_code\":\"bank-code\"}";
   private static final String BANK_URL = "http://localhost:8080/payments";
 
-  @Autowired
-  private MockMvc mvc;
-  @Autowired
-  private ObjectMapper objectMapper;
-  @Autowired
-  private RestTemplate restTemplate;
-  @SpyBean
-  private PaymentsRepository repository;
+  private final MockMvc mvc;
+  private final ObjectMapper objectMapper;
+  private final RestTemplate restTemplate;
+  private final PaymentsRepository repository;
 
   private MockRestServiceServer bank;
+
+  @Autowired
+  PaymentErrorIntegrationTest(MockMvc mvc, ObjectMapper objectMapper, RestTemplate restTemplate,
+      PaymentsRepository repository) {
+    this.mvc = mvc;
+    this.objectMapper = objectMapper;
+    this.restTemplate = restTemplate;
+    this.repository = repository;
+  }
 
   @BeforeEach
   void setUp() {
@@ -244,18 +251,23 @@ class PaymentErrorIntegrationTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"refused, 503", "timeout, 504", "wrapped-timeout, 504"})
+  @CsvSource({"refused, 503", "timeout, 504", "wrapped-timeout, 504", "dropped, 502"})
   void mapsTransportFailuresWithoutSavingOrRetrying(String kind, int expected,
       CapturedOutput output) throws Exception {
     IOException cause = switch (kind) {
       case "refused" -> new ConnectException(SECRET);
       case "timeout" -> new SocketTimeoutException(SECRET);
+      case "dropped" -> new EOFException(SECRET);
       default -> new IOException(SECRET, new SocketTimeoutException(SECRET));
     };
     bank.expect(ExpectedCount.once(), requestTo(BANK_URL)).andRespond(withException(cause));
 
-    assertBankFailure(expected, expected == 503 ? "Acquiring bank is unavailable"
-        : "Acquiring bank request timed out", output);
+    String message = switch (expected) {
+      case 503 -> "Acquiring bank is unavailable";
+      case 504 -> "Acquiring bank request timed out";
+      default -> "Acquiring bank returned an invalid response";
+    };
+    assertBankFailure(expected, message, output);
   }
 
   @ParameterizedTest
@@ -345,7 +357,13 @@ class PaymentErrorIntegrationTest {
             .content(VALID_REQUEST))
         .andExpect(status().is(expected)).andReturn();
 
-    assertMessageOnly(result, message, output);
+    JsonNode json = safeBody(result, output);
+    assertThat(json.size()).isEqualTo(4);
+    assertThat(json.path("message").asText()).isEqualTo(message);
+    assertThat(UUID.fromString(json.path("attemptId").asText()).version()).isEqualTo(4);
+    assertThat(json.path("outcomeUnknown").booleanValue()).isTrue();
+    assertThat(json.path("retryable").isBoolean()).isTrue();
+    assertThat(json.path("retryable").booleanValue()).isFalse();
     verify(repository, never()).add(any());
   }
 
@@ -358,7 +376,8 @@ class PaymentErrorIntegrationTest {
 
   private JsonNode safeBody(MvcResult result, CapturedOutput output) throws IOException {
     String body = result.getResponse().getContentAsString();
-    assertThat(body).doesNotContain(CARD_NUMBER, CVV, "bank-secret");
+    assertThat(body).doesNotContain(CARD_NUMBER, "bank-secret")
+        .doesNotContainPattern("(?<![A-Za-z0-9])" + CVV + "(?![A-Za-z0-9])");
     assertThat(output.getAll()).doesNotContain(CARD_NUMBER, "bank-secret");
     assertThat(result.getResponse().getHeader(HttpHeaders.LOCATION)).isNull();
     return objectMapper.readTree(body);

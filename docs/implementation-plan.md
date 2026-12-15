@@ -106,7 +106,7 @@ declined responses, and technical failure classifications. Tests need no running
 Suggested commit: `feat: process and retrieve payment outcomes`
 
 - Add `POST /payment` with request validation, using the contract in the decisions document.
-- Orchestrate one bank call. On authorization or decline, assign a gateway UUID, derive
+- Orchestrate one bank call. On authorization or decline, use the gateway UUID, derive
   the last four digits, save one safe payment, and return the complete representation.
 - Reuse the thread-safe in-memory map and immutable payment values introduced in P1.
   Avoid new persistence layers.
@@ -152,6 +152,24 @@ Suggested commit: `docs: document payment API usage and assessment tradeoffs`
 Done when: a reviewer can run and demonstrate the assessment from the README and every
 claimed result has verification evidence. Do not open a PR against `cko-recruitment`.
 
+### P6 - Review follow-up and submission readiness
+
+- Validate external review findings against the current code, contract, and remote default
+  branch. Keep changes isolated on `P6/payment-gateway`; do not commit, merge, or push.
+- Allocate an attempt UUID before the bank call. Return safe failure metadata with an
+  explicit unknown outcome and no automatic-retry recommendation, without storing a payment.
+- Classify unconfirmed I/O/dropped responses as 502 while preserving timeout and recognized
+  availability categories. Do not pretend exception text proves whether money moved.
+- Emit one safe WARN per bank failure with attempt UUID, controlled reason, and monotonic
+  elapsed milliseconds. Add real-transport drop/read-timeout and correlation regressions.
+- Condense the decision log to final choices; refresh progress, API examples, and OpenAPI.
+  Clean domain names and qualify the bank HTTP client without changing final payment fields.
+- Keep the documented expiry assumption and useful security regressions. Confirm clean build
+  and simulator smoke; report any remaining submission action explicitly.
+
+Done when: bank failures are observable and explicitly unconfirmed, tests prove one attempt
+and no save, diagnostics contain no card data, and the final handoff matches the delivered code.
+
 ## Acceptance matrix
 
 Use parameterized tests for repetitive boundaries. Choose the narrowest useful level;
@@ -173,7 +191,8 @@ exercise one complete POST -> stored result -> GET flow through the application 
 | Bank result | True -> Authorized; false with empty authorization code -> Declined | Bank client + service |
 | Bank response validity | HTTP 200 only; actual boolean decision; authorized code required; malformed/coerced/trailing JSON rejected | Bank client |
 | Bank configuration | Configured base path preserved; positive finite connect/read timeouts; unsafe URL or unlimited/overflowed timeout fails startup | Configuration + bank client |
-| Technical failure | 503/connect failure -> 503; timeout -> 504; bank 400/other errors or invalid body -> 502; no save/retry | Client + HTTP mapping |
+| Technical failure | Bank 503/recognized setup failure -> 503; timeout -> 504; other statuses, malformed/lost responses, and unclassified I/O -> 502; attempt reference, unknown outcome, no save/retry | Client + HTTP mapping + real transport |
+| Failure diagnostics | One WARN per typed bank failure; matching attempt UUID, controlled reason, nonnegative elapsed milliseconds; no PAN/CVV, raw bank data, or throwable | Service + HTTP/log capture |
 | Round trip | Both final outcomes retrievable with matching ID and all required safe fields | Application integration |
 | Last four | Synthetic card ending `0001` returns the string `"0001"` on POST and GET | Application integration |
 | Lookup failure | With supported response formats: unknown UUID -> 404; malformed UUID -> 400 | HTTP integration |
