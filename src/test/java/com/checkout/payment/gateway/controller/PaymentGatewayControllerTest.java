@@ -1,6 +1,9 @@
 package com.checkout.payment.gateway.controller;
 
 import static org.hamcrest.Matchers.aMapWithSize;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,8 +18,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
-
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -36,7 +37,7 @@ class PaymentGatewayControllerTest {
 
     paymentsRepository.add(payment);
 
-    mvc.perform(MockMvcRequestBuilders.get("/payment/" + payment.id()))
+    mvc.perform(get("/payment/" + payment.id()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$", aMapWithSize(7)))
         .andExpect(jsonPath("$.id").value(payment.id().toString()))
@@ -50,8 +51,41 @@ class PaymentGatewayControllerTest {
 
   @Test
   void whenPaymentWithIdDoesNotExistThen404IsReturned() throws Exception {
-    mvc.perform(MockMvcRequestBuilders.get("/payment/" + UUID.randomUUID()))
+    mvc.perform(get("/payment/" + UUID.randomUUID()))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.message").value("Page not found"));
+  }
+
+  @Test
+  void openApiSeparatesStoredDecisionsFromValidationRejections() throws Exception {
+    String responses = "$.paths['/payment'].post.responses";
+    String schema = ".content['application/json'].schema['$ref']";
+    mvc.perform(get("/v3/api-docs"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath(responses + "['201'].headers.Location").exists())
+        .andExpect(jsonPath(responses + "['201']" + schema).value("#/components/schemas/Payment"))
+        .andExpect(jsonPath(responses + "['400']" + schema)
+            .value("#/components/schemas/RejectedPaymentResponse"))
+        .andExpect(jsonPath("$.components.schemas.Payment.properties.status.enum",
+            containsInAnyOrder("Authorized", "Declined")))
+        .andExpect(jsonPath("$.components.schemas.RejectedPaymentResponse.properties.status.enum",
+            contains("Rejected")))
+        .andExpect(jsonPath("$.components.schemas.PostPaymentRequest.properties.amount.minimum")
+            .value(1));
+  }
+
+  @Test
+  void openApiDescribesLookupResultsAndErrors() throws Exception {
+    String responses = "$.paths['/payment/{id}'].get.responses";
+    String schema = ".content['application/json'].schema['$ref']";
+    mvc.perform(get("/v3/api-docs"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath(responses + "['200']" + schema).value("#/components/schemas/Payment"))
+        .andExpect(jsonPath(responses + "['400']" + schema)
+            .value("#/components/schemas/ErrorResponse"))
+        .andExpect(jsonPath(responses + "['404']" + schema)
+            .value("#/components/schemas/ErrorResponse"))
+        .andExpect(jsonPath(responses + "['406']").exists())
+        .andExpect(jsonPath(responses + "['406'].content").doesNotExist());
   }
 }
