@@ -1,19 +1,19 @@
 # Progress and continuation
 
-Updated: 2026-12-14 (Europe/Tallinn).
+Updated: 2026-12-15 (Europe/Tallinn).
 
 ## Current state
 
-- User authorized P2 on `P2/payment-gateway`, relevant tests/documentation, and fixes for
-  both subsequent P2 review findings (F1/F2).
-- Branch: `P2/payment-gateway`, created from clean `dev` at `1155874` (P1 merge).
-  P1 and its review fixes are committed at `c55bcf6` and `f4a1209`. Check live Git before
-  continuing; these identifiers are a session snapshot.
-- P2's bank client and relevant tests are complete and verified. POST processing,
-  payment creation, and public rejection/technical-error responses remain P3/P4.
-- All P2 changes remain uncommitted. Some P2 files were already staged when this fix session
-  began; the existing index was preserved. This session created no commits, pushes, or pull
-  requests and did not stage or unstage files.
+- User authorized fixes for both P3 review findings (F1/F2), with regression tests and
+  updated documentation, on the existing `P3/payment-gateway` branch.
+- P3's initial implementation is committed at `a11f0b2`, following the P2 merge `a382073`.
+  P2 and its review fixes are committed at `d605df0`; P1 is also included. Check live Git
+  before continuing; these identifiers are a session snapshot.
+- P3 is implemented and verified: POST validates, calls the bank, stores a safe final outcome,
+  and returns a retrievable payment. Basic safe HTTP 400 handling was brought forward to
+  protect the new endpoint. Complete rejection/technical-error responses remain P4.
+- This session's review fixes remain uncommitted. No commits, pushes, pull requests, or staging
+  changes were made. The checkout and Git index were clean when this fix session began.
 
 ## Implementation checklist
 
@@ -22,139 +22,141 @@ Updated: 2026-12-14 (Europe/Tallinn).
 - [x] P1 review fixes: dependencies, JSON completion, handoff, and regression tests.
 - [x] P2: acquiring bank client, validated configuration, and deterministic contract tests.
 - [x] P2 review fixes: sanitize numeric-header failures and classify response-read timeouts.
-- [ ] P3: POST processing, safe storage, and GET round trips.
-- [ ] P4: rejection, technical errors, and complete boundary coverage.
-- [ ] P5: runnable README, simulator demo, and final review.
+- [x] P3: POST processing, safe storage, and GET round trips.
+- [x] P3 review fixes: reject unsupported response formats before processing; guard verbose logs.
+- [ ] P4: complete rejection/technical-error contracts and HTTP boundary coverage.
+- [ ] P5: full runnable README, simulator demo, and final review.
 
-The full slice definitions and acceptance checks are in [the plan](implementation-plan.md).
-The working contract and assumptions are in [design decisions](decisions.md).
+See [the plan](implementation-plan.md) for slice definitions and acceptance checks, and
+[design decisions](decisions.md) for the contract and assumptions.
 
-## P2 changes
+## P3 changes
 
-- Added `AcquiringBankClient` using the existing configured `RestTemplate`, with separate
-  package-private bank request/response records and redacted string output.
-- Sends one POST to the configured base path plus `/payments`, with exactly the simulator's
-  five fields, string PAN/CVV, integral long amount, and locale-stable `MM/YYYY` expiry.
-- Accepts only HTTP 200 with a real boolean decision. Authorized responses require a nonblank
-  string code; declines may omit the code or use null/empty. Additional metadata is ignored.
-  The client returns only `AUTHORIZED` or `DECLINED`; it stores no payment or bank code.
-- Extended shared Jackson configuration to reject coerced boolean decisions. Malformed JSON,
-  multiple JSON documents, incompatible content types, and invalid responses are failures.
-- Added `BankClientException` with fixed safe messages and `UNAVAILABLE`, `TIMEOUT`, and
-  `INVALID_RESPONSE` reasons. Raw bank bodies and upstream exception causes are discarded.
-  HTTP 503 and non-timeout I/O failures mean unavailable; local timeouts mean timeout;
-  other HTTP statuses and invalid responses mean invalid response. No retry is configured.
-- Added immutable, startup-validated bank properties: HTTP(S) base URL, 2-second connect and
-  5-second read defaults, and environment overrides. Invalid URLs, zero/sub-millisecond
-  timeouts, and durations beyond the transport's integer-millisecond range fail startup.
-- Selected the simple JDK request factory with output streaming enabled, retaining Boot's
-  mapper/customizers and avoiding automatic streamed-POST authentication/redirect replays.
-- Capped validated expiry years at 9999 during P2 review so a valid request fits the bank's
-  four-digit year. Added tests for 9999, 10000, and the maximum representable `YearMonth` year.
-- Added deterministic `MockRestServiceServer` tests for the exact contract, padded expiry,
-  leading zeroes, long amounts, base paths, outcomes, invalid responses, failure reasons,
-  single attempts, and sanitized errors. Added configuration-binding and timeout-boundary tests.
-- Updated README configuration/testing instructions, the acceptance matrix, and
-  [D10](decisions.md#d10---p2-transport-configuration-and-safe-technical-failures).
+- Added `POST /payment` with `@RequestBody` and `@Valid`. The controller returns HTTP 201 and
+  `Location: /payment/{id}` for both authorized and declined bank results.
+- Replaced `PaymentGatewayService.processPayment`'s UUID-only stub with one bank call followed
+  by UUID generation, last-four derivation, immutable `Payment` construction, and one save.
+  The service returns the same safe value that it stores. It expects validated input.
+- Bank failures propagate before storage; the service adds no retry. Separate payment attempts
+  receive separate UUIDs. The bank's code remains inside its client interaction.
+- Preserved GET and the thread-safe repository. Retrieval returns the same seven safe fields
+  without another bank call. No database or new repository API was added.
+- Added fixed-message HTTP 400 handling for validation and JSON-binding failures. It does not
+  log or retain exception details that can contain card values. This is a minimal P4 safety
+  prerequisite for exposing POST; `Rejected`, field/global errors, and bank HTTP mapping are
+  still pending. See [D12](decisions.md#d12---p3-payment-creation-and-the-validation-boundary).
+- Added full-context POST -> stored value -> GET tests for both final outcomes. They exercise
+  production serialization, validation, service, bank client, and repository, stubbing only
+  bank HTTP. They verify the exact bank request, leading zeroes, amounts above the old integer
+  range, distinct gateway/bank IDs, 201/location, exactly seven response fields, one save,
+  and matching GET JSON. Resetting bank expectations before GET prohibits another bank call.
+- Added HTTP rejection samples for PAN/CVV field errors, current-month combined expiry,
+  a numeric PAN, malformed JSON, and trailing JSON. They verify no bank call/write and no
+  sensitive response/request-time log output. An injected fixed UTC clock avoids date drift.
+- Added service tests for bank-before-store ordering, the same saved/returned immutable value,
+  separate IDs, and no repository interaction or retry for all three typed bank failures.
+- Updated README API information, decisions, and the constructor-specific SpotBugs filter
+  to match the service's repository/bank injection signature. No new exclusion pattern or
+  dependency was introduced.
 
-## P2 review fixes
+## P3 review fixes
 
-- F1: malformed or overflowing `Content-Length` values now produce a sanitized
-  `BankClientException(INVALID_RESPONSE)` instead of escaping as a `NumberFormatException`
-  whose message can include raw header data.
-- F2: conversion failures are checked for nested timeout causes before sanitization. A timeout
-  during JSON reading or its final completeness check now produces `TIMEOUT`; malformed JSON
-  remains `INVALID_RESPONSE`. Existing HTTP-status precedence is preserved.
-- Added five deterministic regression cases: malformed, overflowing, and sensitive length
-  headers, plus timeouts after partial and complete JSON. All five failed against the reviewed
-  client before the fix. They now pass and verify safe messages, no retained causes, and
-  exactly one attempt. No sleeps, live bank, or additional test dependency is needed.
-- Moved the test stream into a static helper to avoid retaining the enclosing test instance.
-  No new analysis exclusions or weaker checks were introduced. See
-  [D11](decisions.md#d11---p2-response-reading-failures) for the reasoning.
+- F1: POST now declares `application/json` as its producible media type. XML, plain-text,
+  and PDF response requests receive 406 during handler selection, before bank calls or writes.
+  Missing, JSON, and wildcard `Accept` retain the authorized/declined creation and GET flow.
+- F2: the two framework categories that can log raw validation/binding diagnostics are kept
+  at INFO, even when parent/root logging is verbose. Tests capture structured log messages
+  and exception details at parent DEBUG/TRACE, verify sensitive values are absent, and prove
+  other verbose diagnostics remain active. Logger state is restored after every case.
+- All seven focused regression cases failed against the reviewed code before the fixes:
+  three detected unexpected bank calls and four detected raw values in framework diagnostics.
+  The expanded success matrix adds four more cases for supported response formats.
+- No dependency or analysis exclusion was added. The README and acceptance matrix now record
+  these boundaries. See [D13](decisions.md#d13---p3-response-negotiation-and-framework-logging-guards)
+  for the trade-offs and operational logging policy.
 
-## Existing P1 behavior retained
+## Existing behavior retained
 
-- Immutable `PostPaymentRequest`, required fields, ASCII PAN/CVV rules, GBP/USD/EUR,
-  positive long amounts, strict scalar types, and future combined expiry with a UTC `Clock`.
-- Shared Jackson mapper rejects extra JSON values/garbage and preserves trailing whitespace.
-- Immutable safe `Payment` and `ConcurrentHashMap` repository. Only authorized/declined
-  statuses and exactly four ASCII last digits are allowed in stored payment values.
-- Existing `GET /payment/{id}` and its not-found behavior remain. The service's processing
-  method is still a stub; it is deliberately not wired to the P2 client until P3.
-- Embedded Tomcat core, EL, and WebSocket remain constrained to 10.1.63. The test-only
-  loopback HTTP regression verifies valid, malformed, and oversized chunked-request trailers.
-  See [D9](decisions.md#d9---fix-the-p1-review-findings) for the review fixes and their limits.
-
-## Quality/security checks
-
-- `check` and `build` include Checkstyle and SpotBugs with FindSecBugs for production and test
-  code. Findings fail verification; versions remain pinned in `build.gradle`.
-- Existing filters cover endpoint inventory, deliberate service/repository injection, and
-  one exact loopback protocol-test method. P2 adds only a constructor-specific
-  `EI_EXPOSE_REP2` filter for the intentionally shared configured `RestTemplate`.
-- Fixed the other P2 findings in code: final bank client, ASCII HTTP(S) scheme matching, and
-  test formatting. Reasons for narrow filters are recorded in
-  [D8](decisions.md#d8---local-quality-and-security-gates).
-- The application-scoped native Spring Boot BOM continues to isolate analysis dependencies.
-  No new dependency, analysis service, token, or source-code upload was added for P2.
-  These checks do not constitute a complete dependency CVE audit.
+- Required fields, ASCII PAN/CVV rules, GBP/USD/EUR, positive long amounts, strictly future
+  combined expiry with a UTC `Clock`, and the four-digit expiry-year limit of 9999.
+- Shared Jackson configuration rejects coerced scalars and trailing JSON values/garbage.
+  The safe immutable `Payment` and concurrent repository retain neither full PAN nor CVV.
+- The P2 bank client retains finite configurable timeouts, strict bank decisions, single
+  attempts, and sanitized `UNAVAILABLE`, `TIMEOUT`, and `INVALID_RESPONSE` failures.
+  See [D10](decisions.md#d10---p2-transport-configuration-and-safe-technical-failures) and
+  [D11](decisions.md#d11---p2-response-reading-failures).
+- Embedded Tomcat core, EL, and WebSocket remain constrained to 10.1.63. The test-only loopback
+  HTTP regression for chunked-request trailers remains in place. See
+  [D9](decisions.md#d9---fix-the-p1-review-findings) for its scope and limits.
 
 ## Verification
 
-- With JDK 17, `.\gradlew.bat build --no-daemon --continue` passed. The final run executed
-  **242 tests across eight classes**, with zero failures, errors, or skips.
-- P2 adds 103 cases to the 139-test baseline: bank client 75, configuration 25, and expiry-year
-  boundaries 3. Existing retrieval, JSON, safe model, clock, and server regression tests pass.
-- `checkstyleMain`, `checkstyleTest`, `spotbugsMain`, and `spotbugsTest` passed. XML reports
-  contain zero unexcluded findings, zero analysis errors, and zero missing classes; both
-  SpotBugs reports confirm FindSecBugs is enabled. Executable and plain JARs were produced.
-- Documentation checks resolve all 29 local links/anchors across five Markdown files.
-  Changed-file whitespace/EditorConfig and Java line-length checks pass, as does
-  `git diff --check`. The pre-existing staged content is unchanged; HEAD remains the P1 merge
-  `1155874`.
-- `.editorconfig` and `imposters/` remain unchanged. No additional testing library was added.
-
-Working PowerShell command:
+With JDK 17, the following full build passed:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
-.\gradlew.bat build --no-daemon --continue
+.\gradlew.bat build --no-daemon --continue --offline
 ```
 
-Targeted bank tests:
+- **267 tests across ten classes**, with zero failures, errors, or skips. The review fixes
+  add 11 cases to the 256-test P3 baseline: three unsupported formats, four supported-format
+  success cases, and four DEBUG/TRACE validation/binding cases.
+- `checkstyleMain`, `checkstyleTest`, `spotbugsMain`, and `spotbugsTest` passed. Both SpotBugs
+  reports confirm FindSecBugs is enabled, with zero unexcluded findings, analysis errors,
+  or missing classes. Executable and plain JARs were produced.
+- Local documentation links/anchors, changed-file whitespace/EditorConfig, Java line lengths,
+  XML configuration, and `git diff --check` were checked. No files are staged; HEAD remains
+  the initial P3 commit `a11f0b2`.
+- `.editorconfig`, `imposters/`, framework/tool versions, and dependencies remain unchanged.
+- Tests use no Docker or live bank. The supplied simulator was not started for P3; its smoke
+  sequence remains P5. Before final submission, run `clean build` and the simulator checks
+  if Docker is available.
+
+Targeted P3 tests:
 
 ```powershell
-.\gradlew.bat test --tests '*AcquiringBankClientTest' --tests '*BankClientPropertiesTest'
+.\gradlew.bat test --tests '*PaymentGatewayServiceTest' --tests '*PaymentProcessingIntegrationTest'
 ```
 
-Normal automated tests require no Docker or live bank. The supplied simulator was not started
-for P2; the live smoke sequence remains P5. Before final submission, run `clean build` and
-perform the documented simulator smoke checks if Docker is available.
+## Quality/security checks
+
+`check`/`build` run Checkstyle and SpotBugs with FindSecBugs on production and test code;
+findings fail verification. The existing filters remain limited to endpoint inventory,
+intentional constructor injection, and one exact loopback protocol-test method. The native
+application-scoped Spring Boot BOM continues to isolate analysis dependencies. See
+[D8](decisions.md#d8---local-quality-and-security-gates) for the decisions and report locations
+in the [README](../README.md#quality-and-security-checks). These checks are not a complete
+vulnerability audit.
 
 ## Local environment
 
-The shell defaults to Java 8 through `JAVA_HOME`; the repository requires the installed
-JDK 17 at `C:\Program Files\Java\jdk-17`. Set `JAVA_HOME` in the current PowerShell process
-as above. README also supplies Git Bash syntax; do not use PowerShell assignment in Bash.
+The shell defaults to Java 8 through `JAVA_HOME`; select the installed JDK 17 at
+`C:\Program Files\Java\jdk-17` in the current PowerShell process as above. README supplies
+Git Bash syntax as well; PowerShell assignment does not work in Bash.
 
 The ignored IntelliJ Gradle setting selects SDK `17`. Project SDK and Gradle JVM are separate;
 reload Gradle after changing the latter. Previous unresolved plugin imports cleared after
 **Sync All Gradle Projects**; the Checkstyle DTD was registered with **Alt+Enter > Fetch
-external resource**. No IDE inspection was disabled. See the [README](../README.md) for setup.
+external resource**. No IDE inspection was disabled.
 
 ## Next task
 
-When P3 is requested, replace the `PaymentGatewayService.processPayment` stub with orchestration
-through the P2 client. Add `POST /payment` with `@Valid`. Only after a definitive bank result,
-create a gateway UUID, derive the last four digits, save one safe `Payment`, and return HTTP 201
-with a `Location` header. Keep bank codes and full PAN/CVV out of stored/returned values.
+When P4 is requested, complete `CommonExceptionHandler` and the safe error DTOs according to
+[D6](decisions.md#d6---errors-and-rejection-semantics):
 
-Add application integration tests using a stubbed bank HTTP layer: POST then GET for both
-bank outcomes, matching UUID and all seven safe fields, preserving `"0001"`, and proving GET
-makes no bank request. The immutable payment model and thread-safe repository already exist.
-HTTP rejection/error mapping and no-save failure coverage remain P4. No additional user input
-blocks implementation; continue only within the next scope the user authorizes.
+- Add explicit `status: Rejected` for invalid payment bodies, with safe optional field/global
+  errors. Handle class-level expiry violations as well as field violations; never echo
+  rejected values or raw framework exception text.
+- Map `BankClientException` reasons to 503/504/502, preserving unavailable/timeout/invalid
+  response distinctions. Technical errors have neither a payment status nor an ID.
+- Add safe malformed-UUID handling while preserving the existing unknown-ID 404 behavior.
+- Complete the HTTP acceptance matrix for missing/null/blank fields, numeric/type boundaries,
+  malformed/trailing JSON, bank failures, and masking. Verify no bank call on rejection,
+  no save for rejection or technical failure, and no retry.
+- Keep the P3 success/GET contract and all P1/P2 regressions green. The live simulator demo
+  and complete running/error examples remain P5.
+
+No additional user input blocks the next phase; continue within the scope the user authorizes.
 
 ## Handoff format for subsequent sessions
 

@@ -1,8 +1,8 @@
 # Design decisions and assumptions
 
-Status: P1 models, validation, JSON configuration, and retrieval migration are implemented,
-along with the P2 acquiring bank client. POST processing and HTTP rejection/error handling
-remain planned. See [progress](progress.md) for verification and the next task.
+Status: P1 models/validation, the P2 bank client, and P3 POST processing with safe storage
+and retrieval are implemented. The complete rejection and technical-error HTTP contracts
+remain P4 work. See [progress](progress.md) for verification and the next task.
 These decisions resolve gaps in the supplied assignment. They are not additional requirements
 from Checkout.com. Change a decision when the requirements or evidence warrant it, and update
 its tests and documentation together. A separate approval ceremony is not needed for each choice.
@@ -103,8 +103,8 @@ include global validation errors as well as field errors.
 Boot's shared mapper customizer. P2 requires an actual JSON boolean for the bank's `authorized`
 flag; strings and numbers cannot become an authorization decision. Missing/null request fields
 remain null for Bean Validation to reject; the bank client rejects a missing/null decision.
-This uses the existing Jackson support without custom deserializers. Binding and validation
-are tested separately until POST is introduced in P3.
+This uses the existing Jackson support without custom deserializers. P3 applies `@Valid` at
+the POST boundary with this mapper; model tests retain the detailed binding/validation checks.
 
 ## D4 - Safe payment storage
 
@@ -161,6 +161,9 @@ outcome unknown, and retrying a payment without idempotency could duplicate it. 
 reconciliation and idempotency are outside this assessment's scope.
 
 ## D6 - Errors and rejection semantics
+
+The table defines the final error contract. P3 supplies a safe generic HTTP 400 for invalid
+payment bodies; P4 adds `Rejected`, detailed validation errors, and bank HTTP error mapping.
 
 | Situation | HTTP response | Bank call / stored payment |
 | --- | --- | --- |
@@ -248,7 +251,8 @@ onto the application runtime.
 The original filters in `config/spotbugs/exclude.xml` cover two cases: `SPRING_ENDPOINT` is
 [endpoint inventory](https://find-sec-bugs.github.io/bugs.htm#SPRING_ENDPOINT), and
 `EI_EXPOSE_REP2` is excluded only for the service constructor accepting
-`PaymentsRepository`, whose shared mutable state is intentional Spring dependency injection.
+`PaymentsRepository` and `AcquiringBankClient`; sharing configured beans is intentional Spring
+dependency injection. P3 updates the exact constructor signature in the existing filter.
 Other mutability/security warnings remain enabled. The starter's unnecessary retrieval debug
 log was removed after a log-injection warning, and JSON tests now declare the specific Jackson
 exception rather than a blanket `Exception`. This keeps the gate useful without adding
@@ -309,7 +313,7 @@ before each session; the progress document is a snapshot and cannot track later 
 
 `AcquiringBankClient` owns the bank interaction and package-private wire records. It accepts
 a request that has already passed gateway validation and returns only a final `PaymentStatus`.
-Validation at the POST boundary and payment creation remain P3 responsibilities. Expiry is
+P3 owns validation at the POST boundary and payment creation. Expiry is
 formatted with `Locale.ROOT`; PAN and CVV remain strings, and amounts remain integral `long`
 values. Both wire records redact their string output. The P2 review adds a year limit of
 9999 to request validation: a larger representable `YearMonth` would exceed `MM/YYYY` even
@@ -350,8 +354,8 @@ is retained after the decision. There is no client logging or persistence.
 Use `MockRestServiceServer` with the production configuration for contract, strict response,
 error classification, single-attempt, and redaction tests. Separate configuration-binding
 tests reject unsafe URLs and unlimited/overflowed timeouts. These tests need no Docker or
-live bank. They verify the client boundary; POST orchestration and public error responses
-remain P3/P4, and the supplied simulator smoke check remains P5.
+live bank. They verify the client boundary; P3 integration tests cover POST orchestration.
+The complete public error responses remain P4, and the supplied simulator smoke check remains P5.
 
 ## D11 - P2 response-reading failures
 
@@ -372,3 +376,64 @@ after partial JSON or while checking the end of a complete JSON document. They u
 production mapper with deterministic response streams, assert exactly one attempt, and
 require safe exception output without raw causes. No retries, dependencies, or analysis
 exclusions are added. See [progress](progress.md) for the actual verification results.
+
+## D12 - P3 payment creation and the validation boundary
+
+`POST /payment` binds the existing request and applies `@Valid` before service orchestration.
+The service calls the P2 bank client once. After a definitive authorization or decline, it
+creates a gateway UUID, derives the last four digits, constructs one immutable `Payment`,
+stores it once, and returns that same safe value. The processing method now returns `Payment`
+instead of the starter's unused UUID-only result. A bank failure propagates before any write.
+The public service method expects an already validated request, as does the bank client.
+
+Both outcomes return HTTP 201 and a relative `Location: /payment/{id}`. Building the location
+from the generated UUID avoids dependence on incoming host or forwarding headers. GET reads
+only the repository and returns the same seven fields. The bank client returns only a status,
+so authorization codes never reach gateway storage or responses. Separate payment attempts
+receive separate IDs; idempotency remains outside the assessment scope.
+
+Bring a minimal part of P4 forward: handle validation and JSON-binding exceptions with a
+fixed, generic HTTP 400 message, without logging or retaining the exception. Framework
+diagnostics can contain rejected field values or raw JSON. Exposing POST in P3 must preserve
+the existing rule against logging PAN/CVV. The explicit `Rejected` body, optional field/global
+errors, bad-UUID handling, and technical-error HTTP mapping remain P4 work.
+
+Use full-context MockMvc tests with the real controller, service, bank client, mapper,
+validator, and repository, stubbing only bank HTTP through `MockRestServiceServer`. A fixed
+UTC clock makes expiry checks deterministic. For both outcomes, verify the exact bank body,
+201/location/UUID, safe stored metadata, and matching GET JSON; reset the bank expectations
+before GET so any additional bank request fails. Verify repository writes through a spy,
+without adding test-only repository APIs. Each test reads only its own generated IDs.
+
+Focused service tests verify bank-before-store ordering, one write, distinct IDs, and no
+repository interaction or retry for any typed bank failure. HTTP rejection samples cover
+field and combined-expiry validation, numeric PAN coercion, malformed JSON, and extra JSON
+documents, with no bank call/write or sensitive response/request-time log output. P4 expands
+these samples into the complete error-contract matrix. No dependency or persistence layer
+is added, and the existing constructor-specific injection filter keeps its narrow scope.
+
+## D13 - P3 response negotiation and framework logging guards
+
+The P3 review showed that an unsupported `Accept` header could fail response conversion
+after authorization and storage, returning HTTP 406 without a gateway ID. Declare
+`application/json` as the POST mapping's producible media type so incompatible response
+formats are rejected during handler selection, before validation, bank calls, or writes.
+Missing `Accept`, JSON, and wildcard requests keep the existing creation/retrieval contract.
+This prevents a known local response incompatibility from becoming a payment attempt;
+idempotency and recovery from lost network responses remain outside this assessment.
+
+Safe exception advice alone does not prevent Spring's own debug diagnostics from including
+rejected values. Keep `org.springframework.web.method.HandlerMethod` and
+`org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver`
+at INFO even when parent/root logging is DEBUG or TRACE. Warnings, errors, and other
+framework/application diagnostics remain available. Retain these class-level guards when
+changing logging settings; enabling verbose logging on these two categories can expose
+validation or JSON-binding data.
+
+Regression tests reject XML, plain-text, and PDF response requests with no bank call or save,
+and exercise both final outcomes with missing, JSON, and wildcard `Accept`. Logging tests
+exercise validation and numeric-PAN binding failures with parent web logging at DEBUG and
+TRACE. They inspect formatted log events and exception diagnostics for synthetic sensitive
+values, assert that other verbose diagnostics remain active, and restore logger state in
+`finally`. No new dependency or analysis exclusion is needed. See [progress](progress.md)
+for the before/after verification results.
