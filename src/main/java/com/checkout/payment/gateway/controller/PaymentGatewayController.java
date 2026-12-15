@@ -37,7 +37,8 @@ public class PaymentGatewayController {
   @ApiResponse(responseCode = "502", description = "Unconfirmed or invalid bank response",
       content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
           schema = @Schema(implementation = PaymentFailureResponse.class)))
-  @ApiResponse(responseCode = "503", description = "Bank unavailable",
+  @ApiResponse(responseCode = "503", description = "Bank unavailable or gateway busy. "
+      + "Check retryable before resubmitting. A bank 503 has an unknown outcome.",
       content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
           schema = @Schema(implementation = PaymentFailureResponse.class)))
   @ApiResponse(responseCode = "504", description = "Bank timed out",

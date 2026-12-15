@@ -23,9 +23,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.stream.Stream;
+import javax.net.ssl.SSLHandshakeException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -54,7 +57,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.client.RestTemplate;
 
 @SpringBootTest(properties = "bank.base-url=http://localhost:8080")
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Import(PaymentTestConfiguration.class)
 @SpyBean(PaymentsRepository.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -251,11 +254,14 @@ class PaymentErrorIntegrationTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"refused, 503", "timeout, 504", "wrapped-timeout, 504", "dropped, 502"})
+  @CsvSource({"refused, 503, true", "dns, 503, true", "handshake, 503, true",
+      "timeout, 504, false", "wrapped-timeout, 504, false", "dropped, 502, false"})
   void mapsTransportFailuresWithoutSavingOrRetrying(String kind, int expected,
-      CapturedOutput output) throws Exception {
+      boolean retryable, CapturedOutput output) throws Exception {
     IOException cause = switch (kind) {
       case "refused" -> new ConnectException(SECRET);
+      case "dns" -> new UnknownHostException(SECRET);
+      case "handshake" -> new SSLHandshakeException(SECRET);
       case "timeout" -> new SocketTimeoutException(SECRET);
       case "dropped" -> new EOFException(SECRET);
       default -> new IOException(SECRET, new SocketTimeoutException(SECRET));
@@ -267,7 +273,7 @@ class PaymentErrorIntegrationTest {
       case 504 -> "Acquiring bank request timed out";
       default -> "Acquiring bank returned an invalid response";
     };
-    assertBankFailure(expected, message, output);
+    assertBankFailure(expected, message, output, retryable);
   }
 
   @ParameterizedTest
@@ -353,6 +359,11 @@ class PaymentErrorIntegrationTest {
 
   private void assertBankFailure(int expected, String message, CapturedOutput output)
       throws Exception {
+    assertBankFailure(expected, message, output, false);
+  }
+
+  private void assertBankFailure(int expected, String message, CapturedOutput output,
+      boolean retryable) throws Exception {
     MvcResult result = mvc.perform(post("/payment").contentType(MediaType.APPLICATION_JSON)
             .content(VALID_REQUEST))
         .andExpect(status().is(expected)).andReturn();
@@ -361,9 +372,10 @@ class PaymentErrorIntegrationTest {
     assertThat(json.size()).isEqualTo(4);
     assertThat(json.path("message").asText()).isEqualTo(message);
     assertThat(UUID.fromString(json.path("attemptId").asText()).version()).isEqualTo(4);
-    assertThat(json.path("outcomeUnknown").booleanValue()).isTrue();
+    assertThat(json.path("outcomeUnknown").isBoolean()).isTrue();
+    assertThat(json.path("outcomeUnknown").booleanValue()).isEqualTo(!retryable);
     assertThat(json.path("retryable").isBoolean()).isTrue();
-    assertThat(json.path("retryable").booleanValue()).isFalse();
+    assertThat(json.path("retryable").booleanValue()).isEqualTo(retryable);
     verify(repository, never()).add(any());
   }
 

@@ -272,11 +272,11 @@ class AcquiringBankClientTest {
 
   static Stream<Arguments> transportFailures() {
     return Stream.of(
-        Arguments.of(new ConnectException("refused"), Reason.UNAVAILABLE),
-        Arguments.of(new UnknownHostException("unresolved"), Reason.UNAVAILABLE),
-        Arguments.of(new SSLHandshakeException("untrusted certificate"), Reason.UNAVAILABLE),
+        Arguments.of(new ConnectException("refused"), Reason.CONNECT_FAILED),
+        Arguments.of(new UnknownHostException("unresolved"), Reason.CONNECT_FAILED),
+        Arguments.of(new SSLHandshakeException("untrusted certificate"), Reason.CONNECT_FAILED),
         Arguments.of(new IOException("wrapper", new ConnectException("refused")),
-            Reason.UNAVAILABLE),
+            Reason.CONNECT_FAILED),
         Arguments.of(new IOException("bank-secret " + CARD_NUMBER + " " + CVV),
             Reason.INVALID_RESPONSE),
         Arguments.of(new EOFException("response lost"), Reason.INVALID_RESPONSE),

@@ -58,7 +58,7 @@ public final class AcquiringBankClient {
       }
       // Other I/O failures may follow receipt by the bank; do not call them an outage.
       throw new BankClientException(isConnectionFailure(exception)
-          ? Reason.UNAVAILABLE : Reason.INVALID_RESPONSE);
+          ? Reason.CONNECT_FAILED : Reason.INVALID_RESPONSE);
     } catch (RestClientResponseException exception) {
       throw new BankClientException(exception.getStatusCode().value() == 503
           ? Reason.UNAVAILABLE : Reason.INVALID_RESPONSE);

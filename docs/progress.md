@@ -1,155 +1,89 @@
 # Progress and continuation
 
-Updated: 2026-12-15 (Europe/Tallinn).
+Updated 2026-12-15 (Europe/Tallinn).
 
 ## Current state
 
-- User authorized checking the supplied review and implementing warranted fixes on a new
-  branch. Created `P6/payment-gateway` from a clean `dev` at `af8df59`. The preceding P5 fix
-  was committed as `3e5e4f5` and merged into `dev` as `af8df59`; the previous handoff was stale.
-- P0-P6 are implemented and verified. P6 adds explicit uncertainty and diagnostic references
-  to bank failures, safe operational warnings, transport regressions, and naming/docs cleanup.
-- This session's changes remain uncommitted. Three new Java files were already staged when
-  the IDE inspection follow-up began; those staged entries were preserved. No staging, commits,
-  merges, pushes, or pull requests were performed by the assistant. Check live Git before
-  continuing; these identifiers are a snapshot.
-- The latest follow-up cleans up IDE warnings in test fixtures and documents reflective
-  exception-handler entry points. Production Java is unchanged from the verified P6 artifact.
-- No implementation blocker remains. The final branch still needs the user's review and
-  normal commit/submission workflow when requested.
+`P7/payment-gateway` is based on `620af78`. All P7 work, including the review fixes below,
+is local and unstaged. No commit, merge, push or pull request was made in this session.
 
-## Implementation checklist
+A live `git ls-remote --symref origin HEAD` and a fresh default-branch clone showed that
+GitHub selects `dev` at `df607d0`. Its tree matches P6 at `620af78`. The cached local
+`origin/HEAD` still points to the starter branch. P7 is absent from that fresh clone.
 
-- [x] P0: baseline, assignment/simulator inspection, plan, decisions, and working instructions.
-- [x] P1: safe models, strict JSON handling, and clock-based validation; review fixes.
-- [x] P2: acquiring-bank client, finite configuration, technical failures; review fixes.
-- [x] P3: POST processing, safe storage, GET round trips, negotiation/logging fixes.
-- [x] P4: explicit rejection, safe details, HTTP mappings, malformed-ID/server logging fixes.
-- [x] P5: runnable README, shell-specific examples, final clean build, simulator demonstration.
-- [x] P5 review fix: real JDK transport logging guard and full-context regression coverage.
-- [x] P6: review follow-up, unknown-outcome contract, safe diagnostics, cleanup, and verification.
+## Decisions and review follow-up
 
-See [the plan](implementation-plan.md) for requirements and acceptance checks, and
-[design decisions](decisions.md) for the delivered contracts and tradeoffs.
+- P0 through P6 cover validation, redaction, acquiring-bank integration, processing, lookup,
+  and bank failure diagnostics. See [the plan](implementation-plan.md) and [decisions](decisions.md).
+- P7 bounds concurrent payment processing with a configurable semaphore, default 32.
+  GET bypasses it. Admission fails immediately so callers waiting for capacity do not tie
+  up servlet threads. We kept the original in-memory store and added an opt-in load test.
+- A connection refusal, DNS failure or initial TLS handshake failure maps to `CONNECT_FAILED`.
+  Like a busy gateway, it returns 503 with `outcomeUnknown: false` and `retryable: true`.
+  A bank-generated 503, lost response or timeout stays unknown and unsafe to retry.
+  No failure creates a payment, and the gateway never retries automatically.
+- The gateway samples a busy attempt UUID at INFO at most once per ten seconds per instance.
+  Bank failures still have one matching WARN each. The two affected MockMvc tests disable
+  automatic request dumps on assertion failure to keep synthetic card data out of test logs.
+- The [reviewer overview](../README.md#for-reviewers) links to the demo and load test.
+  [D18](decisions.md#d18---unknown-outcomes-and-attempt-diagnostics) describes a production
+  reconciliation path. [D19](decisions.md#d19---bank-concurrency-and-measured-local-capacity)
+  explains why a brief wait was omitted and why stored payments remain available until restart.
+- The assignment requires a future month and year, so the current UTC month remains invalid.
+  The shared status enum still supports Rejected, which the payment constructor forbids in
+  storage. The existing GET 404 message is preserved for compatibility.
 
-## Review dispositions and delivered behavior
+## Verification
 
-| Finding | Resolution |
-| --- | --- |
-| F0: default branch contains only starter | Stale review evidence. A live `git ls-remote --symref origin HEAD refs/heads/main refs/heads/dev` showed remote HEAD is `dev` at `af8df59342fef0da77ae9390f3c1ba9243299252`, containing P5. No remote setting or branch mutation was needed. Local cached `origin/HEAD` was not changed. |
-| F1: unknown outcome presented as an outage | Dropped/unclassified transport I/O now maps to 502; recognized connection/DNS/TLS setup failures remain 503 and timeouts 504. All technical bank failures explicitly return `attemptId`, safe `message`, `outcomeUnknown: true`, and `retryable: false`. |
-| F2: silent bank failures | Exactly one service WARN per typed bank failure contains the matching UUID, controlled reason, and monotonic elapsed milliseconds. No throwable, request fields, bank body, or headers are logged. |
-| F3: current-month expiry | Kept the documented literal assessment rule: combined expiry must be strictly after the current UTC month. D3 states the difference from conventional end-of-month validity. |
-| F4: stale progress | Replaced the prior P5 snapshot with this branch's changes, actual verification, remaining submission work, and next task. |
-| F5: excessive historical documentation | Condensed decisions to final choices and limits. Retained concrete security regressions, logger guards, and narrowly scoped analysis exclusions; no gate or protection was weakened. |
-| F6: starter naming | Added `PaymentNotFoundException`, renamed the GET method, removed the controller bean name, and made `ErrorResponse` a record. Preserved the external 404 message and the shared API status enum; `Payment` still rejects stored Rejected outcomes. |
-| F7: generic HTTP client bean | Named and explicitly qualified `bankRestTemplate` for the bank integration. |
-
-The UUID is allocated before the bank call. It becomes a stored payment ID only after a valid
-Authorized/Declined decision. A failed attempt's reference correlates with its warning;
-GET returns 404. It is not a bank transaction ID, idempotency key, or durable reconciliation
-record. No outgoing bank field/header, retry, or persistence infrastructure was added.
-
-Technical classifications do not prove whether the bank received the request or charged the
-card. Conservative uncertainty applies even to recognized setup failures. See
-[D18](decisions.md#d18---unknown-outcomes-and-attempt-diagnostics) for the rationale.
-
-README, acceptance checks, and generated OpenAPI now describe the failure contract. The
-seven-field successful payment representation, validation/rejection contract, lookup messages,
-and required starter files are preserved.
-
-## Automated verification
-
-Selected the installed JDK 17 for every Gradle invocation; the inherited shell JAVA_HOME
-points to Java 8. The original P6 implementation and packaged artifact were verified with:
+The inherited shell uses Java 8. The following commands used JDK 17 and wrapper 8.2.1.
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
-.\gradlew.bat clean build --no-daemon --offline
+.\gradlew.bat clean build loadTest --no-daemon --offline
 ```
 
-- **PASS: 428 tests across thirteen classes**, zero failures, errors, or skips.
-- **PASS:** Checkstyle and SpotBugs/FindSecBugs for production/test code, with zero findings,
-  analysis errors, or missing classes. FindSecBugs is enabled in both XML reports. All twelve
-  clean-build tasks executed. Wrapper 8.2.1 and JDK 17.0.8 were used.
-- Executable and plain JARs were produced under `build/libs/`. The executable JAR was used
-  for the live checks below.
-- The nine expanded real-transport cases first failed against the old contract, then passed.
-  They cover dropped responses after full request receipt, the configured 500 ms read timeout,
-  and malformed sensitive headers at root INFO/DEBUG/TRACE. Each requires one bank call,
-  no repository interaction, matching safe response/WARN metadata, and no card-data leakage.
-- Four targeted classes passed **200 tests** before the full build. An initial quality run
-  identified a log-argument warning and a generic test throws declaration. Using the enum's
-  controlled name and the actual IOException declaration fixed both without new exclusions.
-- Local documentation links/anchors, Markdown fences, changed-file formatting, and
-  `git diff --check` were checked. HEAD remains `af8df59`; the three files staged before the
-  inspection follow-up were preserved without staging or unstaging any changes.
-- `.editorconfig`, `imposters/`, `docker-compose.yml`, dependencies, application properties,
-  and analysis filters remain unchanged. No global JDK, execution-policy, or Git setting changed.
+The new tests reproduced the incorrect flags on refusal and missing capacity logs before
+the fixes. The final clean build and load test passed with all 13 tasks executed.
+All 445 normal tests across 16 classes and the separate load test passed with no skips.
+Checkstyle and SpotBugs with FindSecBugs found no issues in main or test code. No new
+dependencies or suppressions were introduced. The existing service constructor exclusion
+matches its updated signature.
 
-## IDE inspection follow-up
+## Observed local load results
 
-- Moved repository spy declarations to class-level `@SpyBean(PaymentsRepository.class)` and
-  constructor-injected final dependencies in the four related integration-test classes. This
-  preserves real Spring spies and makes assignment explicit without IDE-specific annotations.
-- Added a shared test `CapturingAppender`. Its synchronized snapshot holds the same monitor
-  as Logback's `AppenderBase.doAppend`; the bank-transport and lookup tests no longer lock a
-  local variable or read the mutable event list outside that snapshot.
-- Used Java 17 try-with-resources for the loopback bank exchange, preserving closure on all
-  response, drop, timeout, and error paths.
-- The six `@ExceptionHandler` methods are Spring entry points, not dead code. Kept their
-  implementation unchanged and documented IntelliJ's annotation entry-point setting in README.
-  No source suppression, dependency, or analysis exclusion was added. IntelliJ's inspection
-  itself was not rerun here; apply the documented setting if those warnings remain in the IDE.
-- **PASS:** `.gradlew.bat check --no-daemon --offline` with JDK 17; 428 tests across thirteen
-  classes verified, zero failures/errors/skips, and no Checkstyle or SpotBugs/FindSecBugs findings.
-  The first follow-up run executed the tests and found one 101-character constructor line.
-  Wrapped that line; the final check passed with the already-passing tests up-to-date.
-- Production Java/configuration is unchanged by this follow-up, so the packaged-application
-  smoke evidence below still applies. Docker was not restarted for these test/docs changes.
+Each transaction sends one POST and one GET. After 50 warmup transactions, the run used a
+limit of eight and 10% invalid POSTs. The bank simulated a 100 ms delay during overload.
 
-## Packaged-application simulator smoke
+| Phase | Clients | POST 201 / 400 / 503 | Peak bank calls in flight | POST p95 ms | GET p95 ms | HTTP requests/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| Healthy | 4 | 270 / 30 / 0 | 2 | 17.55 | 10.47 | 493.6 |
+| Slow bank | 32 | 61 / 40 / 299 | 8 | 172.87 | 72.14 | 704.5 |
+| Recovery | 4 | 90 / 10 / 0 | 3 | 16.31 | 5.13 | 768.3 |
 
-Docker Engine 25.0.3 was running; no simulator container existed. Ran the unchanged
-`bbyars/mountebank:2.8.1` simulator with `docker compose up -d bank_simulator` and the final
-executable JAR bound to `127.0.0.1:8091`, using bank URL `http://localhost:8080`.
-The existing gateway process on 8090 was left untouched. Generated expiry: **01/2027**.
+All 800 measured lookups returned 200. The 421 measured bank calls matched 421 created
+payments. During overload, 299 of 360 valid submissions received a busy response and the
+test log contained one sampled INFO event. All 90 valid submissions succeeded in recovery.
 
-| Scenario | Actual outcome | Bank interaction |
-| --- | --- | --- |
-| Ending 1 | 201 Authorized; exact seven-field POST/GET equality | One POST call; none for GET |
-| Endings 2/4/6/8 | Four 201 Declined responses; exact POST/GET equality | One call per POST; none for GET |
-| Ending 0, twice | Two 503 responses with distinct attempt UUIDs, four safe fields, unknown outcome, no retry/Location | One call each |
-| Failed attempt lookup | 404, `Page not found`; no payment record | None |
-| Invalid card / unknown UUID | 400 Rejected / 404; original response contracts | None |
-| Unsupported POST/GET Accept | 406 before processing | None |
-| OpenAPI / Swagger UI | 200; actual 201 success and 400/406/502/503/504 response schemas, UUID/boolean failure fields | None |
-| Bank stopped | Existing payment GET still 200; new POST 503 with distinct diagnostic reference | No simulator request |
+The gateway, bank stub and clients share one JVM. Rates include GETs and expected error
+responses. POST latency combines statuses. These short runs illustrate local behavior only.
+See `build/reports/loadTest/results.json` and `build/reports/tests/loadTest/`.
 
-**All 21 live checks passed**, making exactly seven requests before simulator shutdown as
-measured by its counter. Each of the three technical failures produced exactly one matching
-WARN with reason and elapsed milliseconds. Gateway logs excluded the synthetic full PAN/CVV,
-raw request/bank bodies, and bank secret. Automated loopback tests additionally cover actual
-dropped responses and read timeouts; the simulator smoke does not claim to reproduce those.
+## Packaged gateway
 
-Ran `docker compose down` and stopped only the owned gateway process after verification.
-The original process on 8090 remains running, and Docker Desktop was left running. Ignored
-safe evidence is in `build/p6-smoke-results.json` and `build/p6-gateway.*.log`; no raw payment
-request or bank response was written to these artifacts.
+Ran the rebuilt JAR on `127.0.0.1:8091` with the default concurrency limit and bank URL
+`http://127.0.0.1:8080`. A real refused connection returned the retryable 503. After
+`docker compose up -d bank_simulator`, ending 0 returned the unknown-outcome 503. Both
+attempt IDs matched their respective WARNs and returned 404 on lookup. DNS and TLS setup
+failures were tested with injected exceptions.
 
-## Scope and next task
+Ending 1 authorized and endings 2/4/6/8 declined. Each POST returned 201 with seven safe
+fields and an identical GET. Invalid card rejection, unknown UUID, unsupported POST/GET
+formats, Swagger UI and OpenAPI checks passed. The simulator counted six bank calls.
+Stopped the test gateway and ran `docker compose down`. Port 8090 was left untouched.
 
-The assignment's functional requirements remain covered. Storage is immutable, thread-safe,
-process-local, and non-durable. Repeated POSTs are independent attempts; a bank outcome may
-be unknown after a lost response/crash. Idempotency, durable reconciliation, database
-infrastructure, merchant authentication, and deployment remain outside the assessment scope.
-No load test or complete dependency CVE audit was performed.
+## Next task
 
-README sets both JAVA_HOME and PATH and separates PowerShell from Bash syntax. The P5
-PowerShell 7/Git Bash demos were not repeated verbatim; this session verified their documented
-HTTP behavior against the final packaged JAR, including the updated failure response.
-
-Next: review the P6 diff and, when explicitly requested, commit and include these changes on
-the branch agreed for submission. The live default branch currently contains P5, not these
-uncommitted P6 changes. Suggested commit: `fix: expose uncertain payment outcomes and safe diagnostics`.
-Do not commit until asked, or push/open a pull request against `cko-recruitment`.
+Review the P7 diff for submission. When explicitly requested, commit the changes and include
+them on the agreed submission branch. Verify the resulting default checkout before sharing.
+The current implementation uses one process with unbounded, non-durable storage. Durable
+reconciliation, merchant authentication and deployment are outside the assessment scope.

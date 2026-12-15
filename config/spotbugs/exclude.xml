@@ -9,7 +9,7 @@
   <Match>
     <Class name="com.checkout.payment.gateway.service.PaymentGatewayService"/>
     <Method name="&lt;init&gt;"
-      params="com.checkout.payment.gateway.repository.PaymentsRepository,com.checkout.payment.gateway.bank.AcquiringBankClient"/>
+      params="com.checkout.payment.gateway.repository.PaymentsRepository,com.checkout.payment.gateway.bank.AcquiringBankClient,com.checkout.payment.gateway.configuration.GatewayCapacityProperties"/>
     <Bug pattern="EI_EXPOSE_REP2"/>
   </Match>
 
