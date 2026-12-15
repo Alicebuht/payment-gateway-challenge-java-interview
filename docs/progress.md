@@ -4,12 +4,14 @@ Updated 2026-12-15 (Europe/Tallinn).
 
 ## Current state
 
-`P7/payment-gateway` is based on `620af78`. All P7 work, including the review fixes below,
-is local and unstaged. No commit, merge, push or pull request was made in this session.
+PR #7 merged P7 into `dev` at `d6c5f3e`. The fork's default branch is `dev`.
+`git ls-remote --symref origin HEAD` confirmed the remote default, and a fresh clone
+without a branch argument checked out that revision with the P7 changes. Reviewers
+can use the repository URL directly.
 
-A live `git ls-remote --symref origin HEAD` and a fresh default-branch clone showed that
-GitHub selects `dev` at `df607d0`. Its tree matches P6 at `620af78`. The cached local
-`origin/HEAD` still points to the starter branch. P7 is absent from that fresh clone.
+The local `P7/retry-after-header` branch adds `Retry-After: 1` to retryable 503s only.
+The header follows the response body's `retryable` flag. The README, OpenAPI and D18
+describe the one-second wait. These changes remain uncommitted.
 
 ## Decisions and review follow-up
 
@@ -42,27 +44,26 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
 .\gradlew.bat clean build loadTest --no-daemon --offline
 ```
 
-The new tests reproduced the incorrect flags on refusal and missing capacity logs before
-the fixes. The final clean build and load test passed with all 13 tasks executed.
-All 445 normal tests across 16 classes and the separate load test passed with no skips.
-Checkstyle and SpotBugs with FindSecBugs found no issues in main or test code. No new
-dependencies or suppressions were introduced. The existing service constructor exclusion
-matches its updated signature.
+The clean build passed on the default checkout and again with the P7 follow-up. Both runs passed
+445 tests across 16 classes and the load test, with no skips or Checkstyle, SpotBugs
+or FindSecBugs findings. Before the fix, the new assertions failed for capacity,
+connection refusal, DNS and TLS setup. The tests also check that the gateway discards
+a bank's own `Retry-After` when the outcome is unknown.
 
-## Observed local load results
+## P7 follow-up load results
 
 Each transaction sends one POST and one GET. After 50 warmup transactions, the run used a
 limit of eight and 10% invalid POSTs. The bank simulated a 100 ms delay during overload.
 
 | Phase | Clients | POST 201 / 400 / 503 | Peak bank calls in flight | POST p95 ms | GET p95 ms | HTTP requests/s |
 | --- | --- | --- | --- | --- | --- | --- |
-| Healthy | 4 | 270 / 30 / 0 | 2 | 17.55 | 10.47 | 493.6 |
-| Slow bank | 32 | 61 / 40 / 299 | 8 | 172.87 | 72.14 | 704.5 |
-| Recovery | 4 | 90 / 10 / 0 | 3 | 16.31 | 5.13 | 768.3 |
+| Healthy | 4 | 270 / 30 / 0 | 3 | 13.97 | 8.45 | 609.6 |
+| Slow bank | 32 | 59 / 40 / 301 | 8 | 175.61 | 66.85 | 728.4 |
+| Recovery | 4 | 90 / 10 / 0 | 3 | 7.40 | 4.09 | 1111.8 |
 
-All 800 measured lookups returned 200. The 421 measured bank calls matched 421 created
-payments. During overload, 299 of 360 valid submissions received a busy response and the
-test log contained one sampled INFO event. All 90 valid submissions succeeded in recovery.
+All 800 measured lookups returned 200. The 419 measured bank calls matched 419 created
+payments. During overload, 301 of 360 valid submissions received a busy response.
+All 90 valid submissions succeeded in recovery.
 
 The gateway, bank stub and clients share one JVM. Rates include GETs and expected error
 responses. POST latency combines statuses. These short runs illustrate local behavior only.
@@ -70,20 +71,17 @@ See `build/reports/loadTest/results.json` and `build/reports/tests/loadTest/`.
 
 ## Packaged gateway
 
-Ran the rebuilt JAR on `127.0.0.1:8091` with the default concurrency limit and bank URL
-`http://127.0.0.1:8080`. A real refused connection returned the retryable 503. After
-`docker compose up -d bank_simulator`, ending 0 returned the unknown-outcome 503. Both
-attempt IDs matched their respective WARNs and returned 404 on lookup. DNS and TLS setup
-failures were tested with injected exceptions.
+Ran the P7 follow-up JAR on loopback with `docker compose up -d bank_simulator`. Ending 0
+returned 503 without `Retry-After`. A separate run targeting a closed loopback port
+returned 503 with `Retry-After: 1`. Both responses had the expected flags, and both
+attempt IDs returned 404 on lookup. The generated OpenAPI documented the optional header.
 
 Ending 1 authorized and endings 2/4/6/8 declined. Each POST returned 201 with seven safe
-fields and an identical GET. Invalid card rejection, unknown UUID, unsupported POST/GET
-formats, Swagger UI and OpenAPI checks passed. The simulator counted six bank calls.
-Stopped the test gateway and ran `docker compose down`. Port 8090 was left untouched.
+fields and an identical GET. An invalid card returned 400. None included retry guidance.
+Stopped both gateway processes and ran `docker compose down`.
 
 ## Next task
 
-Review the P7 diff for submission. When explicitly requested, commit the changes and include
-them on the agreed submission branch. Verify the resulting default checkout before sharing.
+Review the uncommitted P7 follow-up before deciding whether to include it in the submission.
 The current implementation uses one process with unbounded, non-durable storage. Durable
 reconciliation, merchant authentication and deployment are outside the assessment scope.
