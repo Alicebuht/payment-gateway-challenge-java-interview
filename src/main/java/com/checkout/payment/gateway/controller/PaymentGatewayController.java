@@ -1,8 +1,12 @@
 package com.checkout.payment.gateway.controller;
 
 import com.checkout.payment.gateway.model.Payment;
+import com.checkout.payment.gateway.model.PaymentFailureResponse;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
+import com.checkout.payment.gateway.model.RejectedPaymentResponse;
 import com.checkout.payment.gateway.service.PaymentGatewayService;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -16,7 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-@RestController("api")
+@RestController
 public class PaymentGatewayController {
 
   private final PaymentGatewayService paymentGatewayService;
@@ -27,13 +31,27 @@ public class PaymentGatewayController {
 
   @PostMapping(value = "/payment", produces = MediaType.APPLICATION_JSON_VALUE)
   @ApiResponse(responseCode = "201", description = "Authorized or declined payment created")
+  @ApiResponse(responseCode = "400", description = "Invalid payment request",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+          schema = @Schema(implementation = RejectedPaymentResponse.class)))
+  @ApiResponse(responseCode = "502", description = "Unconfirmed or invalid bank response",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+          schema = @Schema(implementation = PaymentFailureResponse.class)))
+  @ApiResponse(responseCode = "503", description = "Bank unavailable",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+          schema = @Schema(implementation = PaymentFailureResponse.class)))
+  @ApiResponse(responseCode = "504", description = "Bank timed out",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+          schema = @Schema(implementation = PaymentFailureResponse.class)))
+  @ApiResponse(responseCode = "406", description = "Unsupported response format",
+      content = @Content)
   public ResponseEntity<Payment> processPayment(@Valid @RequestBody PostPaymentRequest request) {
     Payment payment = paymentGatewayService.processPayment(request);
     return ResponseEntity.created(URI.create("/payment/" + payment.id())).body(payment);
   }
 
   @GetMapping(value = "/payment/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
-  public ResponseEntity<Payment> getPostPaymentEventById(@PathVariable UUID id) {
+  public ResponseEntity<Payment> getPaymentById(@PathVariable UUID id) {
     return new ResponseEntity<>(paymentGatewayService.getPaymentById(id), HttpStatus.OK);
   }
 }

@@ -1,8 +1,8 @@
 package com.checkout.payment.gateway.exception;
 
-import com.checkout.payment.gateway.bank.BankClientException;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.ErrorResponse;
+import com.checkout.payment.gateway.model.PaymentFailureResponse;
 import com.checkout.payment.gateway.model.RejectedPaymentResponse;
 import com.checkout.payment.gateway.model.ValidationError;
 import java.util.Comparator;
@@ -55,19 +55,20 @@ public class CommonExceptionHandler {
     return ResponseEntity.status(status).body(new ErrorResponse(message));
   }
 
-  @ExceptionHandler(BankClientException.class)
-  public ResponseEntity<ErrorResponse> handleBankFailure(BankClientException exception) {
+  @ExceptionHandler(PaymentAttemptException.class)
+  public ResponseEntity<PaymentFailureResponse> handleBankFailure(
+      PaymentAttemptException exception) {
     HttpStatus status = switch (exception.reason()) {
       case UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
       case TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
       case INVALID_RESPONSE -> HttpStatus.BAD_GATEWAY;
     };
-    // This final exception type exposes only fixed messages, with no upstream cause.
-    return ResponseEntity.status(status).body(new ErrorResponse(exception.getMessage()));
+    return ResponseEntity.status(status).body(
+        new PaymentFailureResponse(exception.attemptId(), exception.getMessage()));
   }
 
-  @ExceptionHandler(EventProcessingException.class)
-  public ResponseEntity<ErrorResponse> handleException() {
+  @ExceptionHandler(PaymentNotFoundException.class)
+  public ResponseEntity<ErrorResponse> handlePaymentNotFound() {
     return new ResponseEntity<>(new ErrorResponse("Page not found"),
         HttpStatus.NOT_FOUND);
   }

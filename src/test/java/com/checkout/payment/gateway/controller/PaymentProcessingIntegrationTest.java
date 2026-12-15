@@ -61,6 +61,7 @@ import org.springframework.web.client.RestTemplate;
 @SpringBootTest(properties = "bank.base-url=http://localhost:8080")
 @AutoConfigureMockMvc
 @Import(PaymentTestConfiguration.class)
+@SpyBean(PaymentsRepository.class)
 @ExtendWith(OutputCaptureExtension.class)
 class PaymentProcessingIntegrationTest {
 
@@ -73,16 +74,21 @@ class PaymentProcessingIntegrationTest {
        "currency":"EUR","amount":2147483648,"cvv":"012"}
       """;
 
-  @Autowired
-  private MockMvc mvc;
-  @Autowired
-  private ObjectMapper objectMapper;
-  @Autowired
-  private RestTemplate restTemplate;
-  @SpyBean
-  private PaymentsRepository repository;
+  private final MockMvc mvc;
+  private final ObjectMapper objectMapper;
+  private final RestTemplate restTemplate;
+  private final PaymentsRepository repository;
 
   private MockRestServiceServer bank;
+
+  @Autowired
+  PaymentProcessingIntegrationTest(MockMvc mvc, ObjectMapper objectMapper,
+      RestTemplate restTemplate, PaymentsRepository repository) {
+    this.mvc = mvc;
+    this.objectMapper = objectMapper;
+    this.restTemplate = restTemplate;
+    this.repository = repository;
+  }
 
   @BeforeEach
   void setUp() {

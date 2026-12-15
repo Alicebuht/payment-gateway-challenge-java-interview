@@ -1,7 +1,7 @@
 package com.checkout.payment.gateway.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.times;
@@ -10,13 +10,19 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.checkout.payment.gateway.bank.AcquiringBankClient;
 import com.checkout.payment.gateway.bank.BankClientException;
 import com.checkout.payment.gateway.bank.BankClientException.Reason;
 import com.checkout.payment.gateway.enums.PaymentStatus;
+import com.checkout.payment.gateway.exception.PaymentAttemptException;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
 import com.checkout.payment.gateway.repository.PaymentsRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,6 +31,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentGatewayServiceTest {
@@ -38,10 +45,30 @@ class PaymentGatewayServiceTest {
   private AcquiringBankClient bank;
 
   private PaymentGatewayService service;
+  private Logger logger;
+  private Level previousLevel;
+  private boolean previousAdditive;
+  private ListAppender<ILoggingEvent> events;
 
   @BeforeEach
   void setUp() {
     service = new PaymentGatewayService(repository, bank);
+    logger = (Logger) LoggerFactory.getLogger(PaymentGatewayService.class);
+    previousLevel = logger.getLevel();
+    previousAdditive = logger.isAdditive();
+    events = new ListAppender<>();
+    events.start();
+    logger.addAppender(events);
+    logger.setLevel(Level.WARN);
+    logger.setAdditive(false);
+  }
+
+  @AfterEach
+  void restoreLogging() {
+    logger.setLevel(previousLevel);
+    logger.setAdditive(previousAdditive);
+    logger.detachAppender(events);
+    events.stop();
   }
 
   @ParameterizedTest
@@ -60,17 +87,46 @@ class PaymentGatewayServiceTest {
     order.verify(bank).processPayment(REQUEST);
     order.verify(repository).add(same(payment));
     order.verifyNoMoreInteractions();
+    assertThat(events.list).isEmpty();
   }
 
   @ParameterizedTest
   @EnumSource(Reason.class)
-  void propagatesBankFailuresWithoutSavingOrRetrying(Reason reason) {
+  void correlatesAndLogsBankFailuresWithoutSavingOrRetrying(Reason reason) {
     BankClientException failure = new BankClientException(reason);
     when(bank.processPayment(REQUEST)).thenThrow(failure);
 
-    assertThatThrownBy(() -> service.processPayment(REQUEST)).isSameAs(failure);
+    PaymentAttemptException exception = catchThrowableOfType(
+        () -> service.processPayment(REQUEST), PaymentAttemptException.class);
+    assertThat(exception.attemptId().version()).isEqualTo(4);
+    assertThat(exception.reason()).isEqualTo(reason);
+    assertThat(exception.getMessage()).isEqualTo(failure.getMessage());
+    assertThat(exception.getCause()).isNull();
+    assertThat(events.list).singleElement().satisfies(event -> {
+      assertThat(event.getLevel()).isEqualTo(Level.WARN);
+      assertThat(event.getFormattedMessage()).contains("attemptId=" + exception.attemptId(),
+          "reason=" + reason).containsPattern("elapsedMs=[0-9]+")
+          .doesNotContain(REQUEST.cardNumber(), "cvv=");
+      assertThat(event.getThrowableProxy()).isNull();
+    });
 
     verify(bank).processPayment(REQUEST);
+    verifyNoMoreInteractions(bank);
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void assignsDifferentReferencesToSeparateFailedAttempts() {
+    when(bank.processPayment(REQUEST)).thenThrow(new BankClientException(Reason.UNAVAILABLE));
+
+    PaymentAttemptException first = catchThrowableOfType(
+        () -> service.processPayment(REQUEST), PaymentAttemptException.class);
+    PaymentAttemptException second = catchThrowableOfType(
+        () -> service.processPayment(REQUEST), PaymentAttemptException.class);
+
+    assertThat(first.attemptId()).isNotEqualTo(second.attemptId());
+    assertThat(events.list).hasSize(2);
+    verify(bank, times(2)).processPayment(REQUEST);
     verifyNoMoreInteractions(bank);
     verifyNoInteractions(repository);
   }

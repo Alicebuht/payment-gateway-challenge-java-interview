@@ -98,7 +98,7 @@ The simulator selects outcomes from the final card digit:
 | --- | --- |
 | `0000000000000001` (or any odd final digit) | 201, `Authorized`, ID and safe metadata |
 | `0000000000000002` (also endings 4/6/8) | 201, `Declined`, ID and safe metadata |
-| `0000000000000000` | 503, `Acquiring bank is unavailable`, no ID |
+| `0000000000000000` | 503, `Acquiring bank is unavailable`, unknown outcome with a diagnostic `attemptId` |
 | `invalid` | 400, `Rejected`, safe validation details, no bank call or ID |
 
 ### PowerShell
@@ -142,7 +142,7 @@ $declined.Content
 Invoke-RestMethod -Uri "$gateway$($declined.Headers.Location)" -Headers $headers |
   ConvertTo-Json
 
-# Bank unavailable (503), then invalid input (400 Rejected).
+# Bank failure (503, inspect attemptId/outcomeUnknown/retryable), then 400 Rejected.
 foreach ($cardNumber in '0000000000000000', 'invalid') {
   New-DemoPayment $cardNumber |
     curl.exe -sS -i -H 'Content-Type: application/json' -H 'Accept: application/json' `
@@ -186,7 +186,7 @@ for card in '0000000000000001' '0000000000000002'; do
   curl -sS -i -w '\n' -H 'Accept: application/json' "$gateway$location"
 done
 
-post_payment '0000000000000000' # 503: bank unavailable
+post_payment '0000000000000000' # 503: unknown outcome; do not retry automatically
 post_payment 'invalid'          # 400: Rejected
 curl -sS -i -w '\n' -H 'Accept: application/json' "$gateway/payment/not-a-uuid" # 400
 curl -sS -i -w '\n' -H 'Accept: application/json' \
@@ -244,13 +244,32 @@ requests do not reach the bank or create a record.
 | --- | --- | --- |
 | Unparseable/blank payment ID | 400 | `Payment ID is invalid` |
 | Unknown payment UUID | 404 | `Page not found` |
-| Bank 503 or connection failure | 503 | `Acquiring bank is unavailable` |
+| Bank 503 or recognized connection/DNS/TLS setup failure | 503 | `Acquiring bank is unavailable` |
 | Local bank connection/read timeout | 504 | `Acquiring bank request timed out` |
-| Other bank status or invalid bank response | 502 | `Acquiring bank returned an invalid response` |
+| Other bank status, lost/malformed response, or other I/O failure | 502 | `Acquiring bank returned an invalid response` |
 
-Lookup and technical errors contain only `message`. An upstream HTTP 504 maps to 502;
-504 identifies a local transport timeout. Technical failures have no payment status or ID,
-create no record, and are not retried. See [the error decisions](docs/decisions.md#d6---errors-and-rejection-semantics).
+Lookup errors contain only `message`. Bank failures include a diagnostic reference and explicit
+uncertainty/retry guidance, for example:
+
+```json
+{
+  "attemptId": "8c065e58-846f-4ea6-9aa4-a420f50dce1f",
+  "message": "Acquiring bank request timed out",
+  "outcomeUnknown": true,
+  "retryable": false
+}
+```
+
+These flags apply to all bank technical failures, including 503. They do not establish whether
+the bank charged the card. Do not retry automatically; retain the reference and investigate
+the bank outcome before another attempt. The reference correlates with one gateway WARN
+containing its reason and elapsed milliseconds. It is not a bank transaction ID, idempotency
+key, or stored payment; GET of a failed attempt reference returns 404.
+
+An upstream HTTP 504 maps to 502; gateway 504 identifies a local transport timeout. A dropped
+response after request receipt maps to 502. Technical failures create no payment record and
+the gateway makes no automatic retry. See [the error contract](docs/decisions.md#d6---errors-and-rejection-semantics)
+and [attempt diagnostics](docs/decisions.md#d18---unknown-outcomes-and-attempt-diagnostics).
 
 ## Configuration
 
@@ -264,7 +283,7 @@ create no record, and are not retried. See [the error decisions](docs/decisions.
 Bank URLs must be HTTP(S), without credentials, query, or fragment. Timeouts accept units such
 as `250ms` and must be between 1ms and 2147483647ms; invalid configuration fails startup.
 Set overrides before starting the gateway. PowerShell uses `$env:BANK_READ_TIMEOUT = '3s'`;
-Bash uses `export BANK_READ_TIMEOUT='3s'`. See [the transport decisions](docs/decisions.md#d10---p2-transport-configuration-and-safe-technical-failures).
+Bash uses `export BANK_READ_TIMEOUT='3s'`. See [the transport decisions](docs/decisions.md#d10---bank-transport-configuration-and-safe-technical-failures).
 
 ## Tests, quality, and security
 
@@ -281,13 +300,17 @@ Targeted API tests: `test --tests '*Payment*IntegrationTest'` (use the wrapper a
 Request and bank DTO string output is redacted. Rejected values, raw bank bodies, and upstream
 exception causes are excluded from gateway responses and diagnostics. Sensitive Spring MVC,
 Tomcat, and JDK bank-transport loggers stay at INFO when parent/root logging is DEBUG/TRACE;
-retain these exact class-level guards. See [D15](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging)
-and [D17](docs/decisions.md#d17---p5-jdk-bank-transport-logging-guard).
+retain these exact class-level guards. See [D15](docs/decisions.md#d15---lookup-negotiation-and-request-logging)
+and [D17](docs/decisions.md#d17---jdk-bank-transport-logging-guard).
+
+Each bank technical failure emits one WARN with a gateway-generated attempt UUID, controlled
+reason identifier, and elapsed milliseconds. Request fields and exception objects are excluded;
+normal declines and validation rejections do not generate this bank-failure warning.
 
 Checkstyle preserves the starter formatting rules. SpotBugs exclusions are narrow and
 explained in [D8](docs/decisions.md#d8---local-quality-and-security-gates). Embedded Tomcat
 modules are aligned at 10.1.63 with a protocol regression; see
-[D9](docs/decisions.md#d9---fix-the-p1-review-findings). These checks do not constitute a complete
+[D9](docs/decisions.md#d9---embedded-server-and-json-document-hardening). These checks do not constitute a complete
 dependency CVE audit or production security assessment.
 
 For IntelliJ, choose JDK 17 under **Settings > Build, Execution, Deployment > Build Tools >
@@ -295,6 +318,12 @@ Gradle > Gradle JVM**, then **Sync All Gradle Projects**. Project SDK and Gradle
 A build requesting Java 8 usually means the wrapper/IDE still runs on Java 8. PowerShell
 `$env:JAVA_HOME` syntax does not work in Bash; use the setup for your shell above. For Checkstyle
 DTD inspection errors, use **Alt+Enter > Fetch external resource** on the DTD URL.
+
+If IntelliJ reports `@ExceptionHandler` methods as unused, register
+`org.springframework.web.bind.annotation.ExceptionHandler` under **Settings > Editor >
+Inspections > Java > Declaration redundancy > Unused declaration > Entry points > Annotations**.
+Spring invokes these methods reflectively; the HTTP integration tests exercise them. See
+[JetBrains' annotation entry-point guidance](https://support.jetbrains.com/hc/en-us/articles/40249849079570-IntelliJ-code-analysis-unable-to-recognise-methods-annotated-by-3rd-party-annotations).
 
 ## Design and assessment limits
 
@@ -309,6 +338,11 @@ response is lost or the gateway stops; a technical error does not establish that
 occurred. Repeating a POST creates an independent attempt. Automatic retries, idempotency,
 durable reconciliation, database infrastructure, merchant authentication, and deployment
 are outside this assessment's scope.
+
+Before submission, check that the repository's default branch or the branch explicitly shared
+with the recruiter contains the final reviewed work. Verify startup and examples from that
+checkout. Follow the recruiter's delivery instructions; preserve the completed branch until
+the final changes have been reviewed and merged.
 
 - [Implementation plan and acceptance matrix](docs/implementation-plan.md)
 - [Design decisions and tradeoffs](docs/decisions.md)
