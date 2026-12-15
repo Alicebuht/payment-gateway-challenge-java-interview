@@ -168,7 +168,7 @@ exercise one complete POST -> stored result -> GET flow through the application 
 | JSON types | Numeric PAN/CVV, string expiry fields, and malformed JSON rejected | MockMvc |
 | JSON document | Extra JSON values or garbage after the request object rejected; trailing whitespace accepted | Jackson binding |
 | Invalid POST | HTTP 400, `Rejected`, no ID, no bank interactions, no save, no sensitive echo | MockMvc + service |
-| Response negotiation | Unsupported response media type -> 406 before bank/save; missing/JSON/wildcard `Accept` preserves creation | Application integration |
+| Response negotiation | Unsupported POST/GET response media type -> 406 before ID conversion, repository access, bank/save; missing/JSON/wildcard `Accept` preserves creation and lookup outcomes | Application integration |
 | Bank request | Exact field names, full synthetic PAN, string CVV, `MM/YYYY`, integer amount | Bank client |
 | Bank result | True -> Authorized; false with empty authorization code -> Declined | Bank client + service |
 | Bank response validity | HTTP 200 only; actual boolean decision; authorized code required; malformed/coerced/trailing JSON rejected | Bank client |
@@ -176,8 +176,8 @@ exercise one complete POST -> stored result -> GET flow through the application 
 | Technical failure | 503/connect failure -> 503; timeout -> 504; bank 400/other errors or invalid body -> 502; no save/retry | Client + HTTP mapping |
 | Round trip | Both final outcomes retrievable with matching ID and all required safe fields | Application integration |
 | Last four | Synthetic card ending `0001` returns the string `"0001"` on POST and GET | Application integration |
-| Lookup failure | Unknown UUID -> 404; malformed UUID -> 400 | MockMvc |
-| Data handling | Responses, stored records, request string output, and validation/bank errors exclude full PAN/CVV, including framework DEBUG/TRACE diagnostics | Relevant boundary tests + diff review |
+| Lookup failure | With supported response formats: unknown UUID -> 404; malformed UUID -> 400 | HTTP integration |
+| Data handling | Responses, stored records, request string output, and validation/bank errors exclude full PAN/CVV, including framework DEBUG/TRACE diagnostics and real-server lookup logging | Relevant boundary tests + diff review |
 
 ## Scope and session discipline
 

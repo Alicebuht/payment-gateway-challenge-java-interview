@@ -4,14 +4,15 @@ Updated: 2026-12-15 (Europe/Tallinn).
 
 ## Current state
 
-- User authorized P4 implementation on its phase branch, with tests and updated documentation.
-- Branch: `P4/payment-gateway`, created from clean `dev` at `e8acc91` (P3 merge).
-  P3 and its review fixes are committed at `a11f0b2` and `392365f`. Check live Git before
+- User authorized the P4 review fixes, with regression tests and updated documentation.
+- Branch: `P4/payment-gateway`; P4 is committed at `d3e01be` on top of `e8acc91` (P3 merge).
+  The checkout and Git index were clean when this fix session began. Check live Git before
   continuing; these identifiers are a session snapshot.
 - P4 is implemented and verified: explicit rejected responses, safe validation details,
   technical bank HTTP mapping, and safe malformed-ID/not-found responses.
-- This session's changes remain uncommitted. No commits, pushes, pull requests, or staging
-  changes were made. The checkout and Git index were clean when P4 began.
+- The review's malformed-ID logging finding is fixed and verified on embedded Tomcat.
+- This session's review fixes remain uncommitted. No commits, pushes, pull requests, or
+  staging changes were made.
 
 ## Implementation checklist
 
@@ -23,12 +24,31 @@ Updated: 2026-12-15 (Europe/Tallinn).
 - [x] P3: POST processing, safe storage, and GET round trips.
 - [x] P3 review fixes: response negotiation before processing and framework logging guards.
 - [x] P4: complete rejection/technical-error contracts and HTTP boundary coverage.
+- [x] P4 review fixes: GET negotiation and sensitive Spring/Tomcat request logging guards.
 - [ ] P5: full runnable README, simulator demo, and final review.
 
 See [the plan](implementation-plan.md) for acceptance checks and
 [design decisions](decisions.md) for contracts, assumptions, and trade-offs.
 
-## P4 changes
+## P4 review fixes
+
+- GET now declares JSON, matching POST. XML/plain-text/PDF-only `Accept` headers return 406
+  before UUID conversion or repository access. This prevents a failed JSON exception response
+  from falling back to framework warnings containing the raw ID. Missing `Accept`, JSON,
+  and wildcard requests preserve normal 200/400/404 outcomes.
+- Held the production dispatcher at INFO to prevent raw-URI DEBUG/TRACE logging. Actual root
+  TRACE checks also exposed Tomcat's `Http11InputBuffer` and `AuthenticatorBase`; both exact
+  categories are guarded at INFO. The two existing MVC guards remain in place.
+- Added 42 embedded-server cases for malformed/blank/unknown IDs, authorized/declined records,
+  incompatible/supported media types, and parent web/root DEBUG and TRACE. Tests capture
+  gateway/server events and exception text, require other verbose web events to remain active,
+  and restore logger state. All GETs prohibit bank calls/writes; incompatible formats also
+  prohibit repository reads. The test caller's wire logger is quieted only in test configuration.
+- Updated the API documentation, acceptance matrix, and
+  [D15](decisions.md#d15---p4-lookup-negotiation-and-request-logging). No dependency, analysis
+  exclusion, production repository API, or exception-body change was needed.
+
+## P4 implementation retained
 
 - Added immutable `RejectedPaymentResponse` and `ValidationError` records. Invalid POST bodies
   return HTTP 400, `status: Rejected`, and the fixed message `Payment request is invalid`.
@@ -71,36 +91,43 @@ See [the plan](implementation-plan.md) for acceptance checks and
   a local transport/read timeout maps to 504. See
   [D10](decisions.md#d10---p2-transport-configuration-and-safe-technical-failures) and
   [D11](decisions.md#d11---p2-response-reading-failures).
-- Unsupported POST response formats fail before bank/write. The two sensitive framework
-  loggers stay at INFO when parent logging is DEBUG/TRACE. Retain these guards when changing
-  logging settings. See [D13](decisions.md#d13---p3-response-negotiation-and-framework-logging-guards).
+- Unsupported POST/GET response formats fail before binding, repository access, bank/write.
+  Five sensitive Spring/Tomcat logger categories stay at INFO when parent/root logging is
+  DEBUG/TRACE. Retain these guards when changing settings. See
+  [D15](decisions.md#d15---p4-lookup-negotiation-and-request-logging).
 - Tomcat core, EL, and WebSocket remain constrained to 10.1.63; the test-only loopback trailer
   regression remains in place. See [D9](decisions.md#d9---fix-the-p1-review-findings).
 
 ## Verification
 
-With JDK 17, the full build passed:
+With JDK 17, the full check passed:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
-.\gradlew.bat build --no-daemon --continue --offline
+.\gradlew.bat check --no-daemon --offline
 ```
 
-- **372 tests across eleven classes**, with zero failures, errors, or skips. P4 adds 105
-  cases to the 267-test P3 baseline; all previous phase tests remain green.
+- **414 tests across twelve classes**, with zero failures, errors, or skips. The 42 new
+  lookup regressions extend the 372-test P4 baseline; all previous phase tests remain green.
+- Before the production fix, the initial targeted class reproduced 19 failures among 34 cases.
+  All 34 passed after the fix; eight further combinations also verify incompatible formats
+  under verbose logging. The first full check found one overlong test line and an overly
+  broad helper exception declaration; both were corrected without exclusions.
 - `checkstyleMain`, `checkstyleTest`, `spotbugsMain`, and `spotbugsTest` passed. Both SpotBugs
   reports confirm FindSecBugs is enabled, with zero unexcluded findings, analysis errors,
-  or missing classes. Executable and plain JARs were produced.
+  or missing classes. Production checks passed after the code changes; the final command
+  reused those unchanged results and reran all tests and test-code analysis after corrections.
 - Documentation links/anchors, changed-file whitespace/EditorConfig, Java line lengths,
-  and `git diff --check` were verified. The Git index remains empty and HEAD is still `e8acc91`.
+  and `git diff --check` were verified. The Git index remains empty and HEAD is still `d3e01be`.
 - `.editorconfig`, `imposters/`, dependencies, and framework/tool versions remain unchanged.
-- Tests require no Docker or live bank. The supplied simulator was not started for P4;
-  its live smoke sequence remains P5. No complete dependency CVE audit was performed.
+- Tests require no Docker or live bank; the new server binds only to loopback on a random
+  port. Final `clean build` and the live simulator smoke sequence remain P5. No complete
+  dependency CVE audit was performed.
 
-Targeted API tests:
+Targeted lookup regressions:
 
 ```powershell
-.\gradlew.bat test --tests '*PaymentErrorIntegrationTest' --tests '*PaymentProcessingIntegrationTest'
+.\gradlew.bat test --tests '*PaymentLookupIntegrationTest' --no-daemon --offline
 ```
 
 ## Quality/security checks

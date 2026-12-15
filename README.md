@@ -65,9 +65,9 @@ false positive before adding a narrowly scoped, explained exclusion.
 
 These are source/bytecode checks; dependency CVE auditing and code review are separate.
 
-The two Spring MVC loggers that can include rejected card values are held at INFO, including
-when parent/root debug logging is enabled. Retain these class-level guards when changing
-logging settings; see [the logging decision](docs/decisions.md#d13---p3-response-negotiation-and-framework-logging-guards).
+Sensitive Spring MVC and Tomcat request diagnostics are held at INFO, including when
+parent/root logging is DEBUG or TRACE. Retain these class-level guards when changing logging
+settings; see [the logging decisions](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging).
 
 The embedded Tomcat modules are constrained to 10.1.63 as a targeted security update to
 the starter. A local HTTP regression test covers valid and malformed chunked-request trailers;
@@ -82,9 +82,10 @@ for the dependency choice and the limits of this verification.
 | `POST /payment` | Validates the request, calls the bank once, stores an authorized or declined outcome, and returns HTTP 201 with `Location: /payment/{id}`. |
 | `GET /payment/{id}` | Returns the stored safe payment details without calling the bank. |
 
-POST responses use `application/json`. Requests naming only incompatible response media types
-receive HTTP 406 before any bank call or payment creation. Missing `Accept`, JSON, and wildcard
-requests are supported.
+POST and GET responses use `application/json`. Requests naming only incompatible response
+media types receive HTTP 406 before ID conversion, repository lookup, bank calls, or payment
+creation. Missing `Accept`, JSON, and wildcard requests are supported. With these supported
+formats, malformed IDs return 400 and unknown IDs return 404 as described below.
 
 The [request and response examples](docs/decisions.md#d2---gateway-http-and-json-contract)
 define the JSON fields. Stored/returned payments contain a gateway UUID, status, last four

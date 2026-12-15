@@ -30,6 +30,11 @@ Preserve the starter's `GET /payment/{id}` and add `POST /payment`. The bank's s
 remains `/payments`. `@RestController("api")` in the starter names a bean; it does not add
 an `/api` route prefix.
 
+Both gateway mappings produce `application/json`. Missing `Accept`, JSON, and wildcard
+requests are supported. Incompatible response formats return 406 during handler selection,
+before validation, ID conversion, repository access, or bank calls. See [D15](#d15---p4-lookup-negotiation-and-request-logging)
+for the retrieval error-handling reason and logging guards.
+
 Keep snake_case on input and the starter's camelCase response fields. The assignment does
 not mandate routes or naming. Retaining the existing retrieval contract limits unrelated
 changes; `cardNumberLastFour` changes to a string to preserve leading zeroes.
@@ -167,6 +172,7 @@ failures include safe field/global errors, while JSON-binding failures use the g
 
 | Situation | HTTP response | Bank call / stored payment |
 | --- | --- | --- |
+| Unsupported POST/GET response media type | 406 before validation or ID conversion | No bank call, repository lookup, or write |
 | Invalid POST fields, malformed JSON, or wrong JSON types | 400, `status: Rejected`, safe message and optional field errors | No bank call; no record |
 | Malformed retrieval UUID | 400, safe message | No bank call; no new record |
 | Payment UUID not found | 404, safe message | No bank call; no new record |
@@ -472,3 +478,34 @@ bank HTTP/transport/body/header failures, response-read timeouts, and lookup err
 requests have no bank expectation; technical failures expect one attempt. Both prohibit writes.
 The existing success, verbose-log, and masking regressions remain active. No production
 test-only repository API, dependency, or analysis exclusion is added.
+
+## D15 - P4 lookup negotiation and request logging
+
+The P4 review reproduced two malformed-ID logging paths. With an incompatible `Accept`,
+the JSON exception response could not be written. Spring fell back to the original UUID
+conversion exception and logged the raw ID at WARN. Independently, the production
+`DispatcherServlet` logged the raw URI when parent web logging was DEBUG or TRACE. A client
+mistakenly sending a PAN as the ID would therefore put it in logs despite the safe advice.
+
+Declare JSON on GET as well as POST. Reject incompatible formats during handler selection,
+before UUID conversion or repository access. This deliberately gives media negotiation
+precedence: an unsupported GET format returns 406 even when the ID is malformed or missing
+from storage. Missing `Accept`, JSON, and wildcard requests retain 200/400/404 lookup behavior.
+The error mapper and existing UUID conversion remain unchanged.
+
+Keep `org.springframework.web.servlet.DispatcherServlet` at INFO alongside the two D13 MVC
+guards. Real-server root TRACE verification also exposed raw request data in
+`org.apache.coyote.http11.Http11InputBuffer` and
+`org.apache.catalina.authenticator.AuthenticatorBase`; keep these exact categories at INFO.
+Retain warnings/errors and other verbose diagnostics. Explicitly overriding these leaf
+levels can expose sensitive request data and is outside the guarded logging configuration.
+
+Add embedded-Tomcat HTTP tests rather than relying only on MockMvc: its test dispatcher uses
+a different logger category. Cover malformed/blank/unknown IDs and both stored final outcomes
+with incompatible, missing, JSON, and wildcard `Accept`. Verify no bank calls or writes and
+no repository access for rejected formats. Capture formatted log events and exception text
+under parent web and root DEBUG/TRACE, require other verbose web events to remain active,
+and restore logger state in `finally`. Log capture is synchronized with the server threads.
+The test caller's JDK HTTP-client wire logger is held at INFO in test configuration only;
+gateway/server diagnostics are captured without filtering. No dependency or analysis
+exclusion is added. See [progress](progress.md) for before/after results.

@@ -30,7 +30,7 @@ public class PaymentGatewayController {
     return ResponseEntity.created(URI.create("/payment/" + payment.id())).body(payment);
   }
 
-  @GetMapping("/payment/{id}")
+  @GetMapping(value = "/payment/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
   public ResponseEntity<Payment> getPostPaymentEventById(@PathVariable UUID id) {
     return new ResponseEntity<>(paymentGatewayService.getPaymentById(id), HttpStatus.OK);
   }
