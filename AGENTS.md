@@ -24,8 +24,6 @@ disagree, resolve the difference within the current task and record the reason.
 - Review the diff after each slice. Keep commits coherent when committing is requested.
 - Record consequential choices and their reasons in `docs/decisions.md`. Avoid a new document
   for every class, prompt, or minor refactor.
-- At the end of a work session, update `docs/progress.md` with what changed, commands and
-  actual outcomes, any blocker, and the exact next task. Never claim an unrun check passed.
 - Do not push or open a pull request against `cko-recruitment` repositories.
 
 ## Implementation constraints
@@ -46,7 +44,6 @@ disagree, resolve the difference within the current task and record the reason.
 ## Verification
 
 Use the checked-in Gradle wrapper with JDK 17. The installed system Gradle is not the baseline.
-See `docs/progress.md` for the local shell's JDK configuration issue and a working command.
 
 - Windows: `.\gradlew.bat check` runs tests, Checkstyle, and SpotBugs with FindSecBugs.
   For a targeted test while iterating, use:
