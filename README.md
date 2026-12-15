@@ -269,8 +269,8 @@ Bash uses `export BANK_READ_TIMEOUT='3s'`. See [the transport decisions](docs/de
 ## Tests, quality, and security
 
 PowerShell: `.\gradlew.bat check --no-daemon`. Bash: `./gradlew check --no-daemon`.
-Normal tests use fixed clocks and mock bank HTTP; embedded-server regressions bind only to
-loopback on random ports. They require no Docker or real bank network calls.
+Normal tests use fixed clocks and stubbed bank HTTP. Server and real-transport regressions
+use owned loopback servers on random ports; tests require no Docker or external bank calls.
 
 `clean build` includes all tests, Checkstyle on production/test Java, and SpotBugs with
 FindSecBugs on production/test bytecode. Findings fail the build. Reports are under
@@ -279,9 +279,10 @@ Targeted bank tests: `test --tests '*AcquiringBankClientTest' --tests '*BankClie
 Targeted API tests: `test --tests '*Payment*IntegrationTest'` (use the wrapper and JDK 17).
 
 Request and bank DTO string output is redacted. Rejected values, raw bank bodies, and upstream
-exception causes are excluded from gateway responses and diagnostics. Sensitive Spring MVC
-and Tomcat loggers stay at INFO when parent/root logging is DEBUG/TRACE; retain these exact
-class-level guards. See [D15](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging).
+exception causes are excluded from gateway responses and diagnostics. Sensitive Spring MVC,
+Tomcat, and JDK bank-transport loggers stay at INFO when parent/root logging is DEBUG/TRACE;
+retain these exact class-level guards. See [D15](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging)
+and [D17](docs/decisions.md#d17---p5-jdk-bank-transport-logging-guard).
 
 Checkstyle preserves the starter formatting rules. SpotBugs exclusions are narrow and
 explained in [D8](docs/decisions.md#d8---local-quality-and-security-gates). Embedded Tomcat

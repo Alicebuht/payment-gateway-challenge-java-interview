@@ -538,3 +538,26 @@ actual results, environment overrides, and any unverified areas in [progress](pr
 The demonstration does not expand the production scope. Process-local, non-durable storage,
 independent repeated attempts, and ambiguous bank outcomes remain deliberate assessment
 limits; no retries, idempotency, reconciliation, authentication, or deployment stack is added.
+
+## D17 - P5 JDK bank transport logging guard
+
+The final review reproduced a diagnostic path outside the existing Spring/Tomcat guards.
+The real `SimpleClientHttpRequestFactory` uses JDK `HttpURLConnection`, which logs response
+headers at FINE (bridged to DEBUG). A malformed bank header containing PAN/CVV therefore
+reached logs under root DEBUG/TRACE before the client produced its safe `INVALID_RESPONSE`.
+Default INFO logging and the sanitized API response remained safe.
+
+Hold the exact `sun.net.www.protocol.http.HttpURLConnection` category at INFO, retaining
+warnings/errors and other verbose diagnostics. This prevents the transport header dump;
+sanitizing the later exception cannot remove an earlier log event. Keep the existing transport,
+finite timeouts, single-attempt behavior, and error mapping. No dependency or analysis
+exclusion is needed. Retain the guard when changing logging settings.
+
+Add a full-context API regression with a real JDK loopback bank server and the production
+HTTP client. `MockRestServiceServer` bypasses the JDK transport and cannot detect this leak.
+At root INFO, DEBUG, and TRACE, require a safe 502, exactly one bank request, no repository
+interaction, and no synthetic PAN/CVV or raw header content in log events/exception text.
+Require other verbose Spring diagnostics to remain active. Use a fixed clock, synchronize
+log snapshots with the server thread, restore logger state in `finally`, and stop the bank
+after the class. Normal tests still require no Docker or external bank. See
+[progress](progress.md) for the before/after results.

@@ -177,7 +177,7 @@ exercise one complete POST -> stored result -> GET flow through the application 
 | Round trip | Both final outcomes retrievable with matching ID and all required safe fields | Application integration |
 | Last four | Synthetic card ending `0001` returns the string `"0001"` on POST and GET | Application integration |
 | Lookup failure | With supported response formats: unknown UUID -> 404; malformed UUID -> 400 | HTTP integration |
-| Data handling | Responses, stored records, request string output, and validation/bank errors exclude full PAN/CVV, including framework DEBUG/TRACE diagnostics and real-server lookup logging | Relevant boundary tests + diff review |
+| Data handling | Responses, stored records, request string output, and validation/bank errors exclude full PAN/CVV, including framework DEBUG/TRACE diagnostics, real-server lookup logging, and real bank-transport header logging | Relevant boundary tests + diff review |
 
 ## Scope and session discipline
 
