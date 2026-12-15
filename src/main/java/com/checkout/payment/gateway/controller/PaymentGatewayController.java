@@ -3,6 +3,7 @@ package com.checkout.payment.gateway.controller;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
 import com.checkout.payment.gateway.service.PaymentGatewayService;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.UUID;
@@ -25,6 +26,7 @@ public class PaymentGatewayController {
   }
 
   @PostMapping(value = "/payment", produces = MediaType.APPLICATION_JSON_VALUE)
+  @ApiResponse(responseCode = "201", description = "Authorized or declined payment created")
   public ResponseEntity<Payment> processPayment(@Valid @RequestBody PostPaymentRequest request) {
     Payment payment = paymentGatewayService.processPayment(request);
     return ResponseEntity.created(URI.create("/payment/" + payment.id())).body(payment);
