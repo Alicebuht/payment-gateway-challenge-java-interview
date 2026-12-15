@@ -276,8 +276,11 @@ Lookup errors contain only `message`. A payment timeout returns the following re
 
 | What happened | `outcomeUnknown` | `retryable` | Merchant action |
 | --- | --- | --- | --- |
-| Gateway busy or connection setup failed before sending (503) | false | true | Try again later once capacity or connectivity returns. |
+| Gateway busy or connection setup failed before sending (503) | false | true | Wait at least one second (`Retry-After: 1`) before trying again. |
 | Upstream 503, lost or invalid response (502), or local timeout (504) | true | false | Keep the reference and confirm the outcome with the bank before resubmitting. |
+
+Only retryable 503s include `Retry-After`. The delay gives the gateway or bank time to
+recover. The gateway never resubmits a payment on its own.
 
 A timeout may occur after the bank processed the payment. An upstream HTTP 504 maps to 502.
 The attempt ID helps correlate diagnostics. Failed attempts have no stored payment, so GET

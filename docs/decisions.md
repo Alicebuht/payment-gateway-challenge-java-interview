@@ -298,10 +298,13 @@ instead of relying solely on remembered internal class names.
 A 503 can come from the gateway or the bank. Use the cause to set retry guidance.
 
 - For local capacity rejection or `CONNECT_FAILED`, the gateway did not send the payment.
-  Return `outcomeUnknown: false` and `retryable: true`. A later POST is a new attempt.
+  Return `outcomeUnknown: false`, `retryable: true` and `Retry-After: 1`. The one-second
+  minimum discourages immediate resubmission. Recovery may take longer. A later POST
+  is a new attempt.
 - An upstream 503, missing or invalid response, or timeout leaves the outcome unconfirmed.
   Return `outcomeUnknown: true` and `retryable: false`. The same timeout exception can occur
   during connection or response reading, so the gateway does not guess from error text.
+  Omit `Retry-After` even if the bank supplied it, since resubmission could duplicate a charge.
 
 The gateway never retries a POST automatically. See [RFC 9110 section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
 Each bank failure produces one WARN with the local `attemptId`, reason and elapsed milliseconds.

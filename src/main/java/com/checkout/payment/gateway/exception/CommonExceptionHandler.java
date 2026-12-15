@@ -8,6 +8,7 @@ import com.checkout.payment.gateway.model.RejectedPaymentResponse;
 import com.checkout.payment.gateway.model.ValidationError;
 import java.util.Comparator;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -65,7 +66,7 @@ public class CommonExceptionHandler {
       case INVALID_RESPONSE -> HttpStatus.BAD_GATEWAY;
     };
     boolean notSent = exception.reason() == Reason.CONNECT_FAILED;
-    return ResponseEntity.status(status).body(new PaymentFailureResponse(
+    return paymentFailure(status, new PaymentFailureResponse(
         exception.attemptId(), exception.getMessage(), !notSent, notSent));
   }
 
@@ -78,8 +79,17 @@ public class CommonExceptionHandler {
   @ExceptionHandler(GatewayCapacityException.class)
   public ResponseEntity<PaymentFailureResponse> handleGatewayCapacity(
       GatewayCapacityException exception) {
-    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(new PaymentFailureResponse(
+    return paymentFailure(HttpStatus.SERVICE_UNAVAILABLE, new PaymentFailureResponse(
         exception.attemptId(), exception.getMessage(), false, true));
+  }
+
+  private static ResponseEntity<PaymentFailureResponse> paymentFailure(
+      HttpStatus status, PaymentFailureResponse body) {
+    ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+    if (body.retryable()) {
+      response.header(HttpHeaders.RETRY_AFTER, "1");
+    }
+    return response.body(body);
   }
 
   private static ResponseEntity<RejectedPaymentResponse> rejected(List<ValidationError> errors) {

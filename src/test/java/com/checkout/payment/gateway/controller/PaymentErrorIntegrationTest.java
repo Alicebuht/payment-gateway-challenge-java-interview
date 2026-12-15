@@ -247,6 +247,7 @@ class PaymentErrorIntegrationTest {
       throws Exception {
     bank.expect(ExpectedCount.once(), requestTo(BANK_URL))
         .andRespond(withStatus(HttpStatusCode.valueOf(upstream))
+            .header(HttpHeaders.RETRY_AFTER, "30")
             .contentType(MediaType.APPLICATION_JSON).body(upstream < 400 ? AUTHORIZED : SECRET));
 
     assertBankFailure(expected, expected == 503 ? "Acquiring bank is unavailable"
@@ -376,6 +377,8 @@ class PaymentErrorIntegrationTest {
     assertThat(json.path("outcomeUnknown").booleanValue()).isEqualTo(!retryable);
     assertThat(json.path("retryable").isBoolean()).isTrue();
     assertThat(json.path("retryable").booleanValue()).isEqualTo(retryable);
+    assertThat(result.getResponse().getHeader(HttpHeaders.RETRY_AFTER))
+        .isEqualTo(retryable ? "1" : null);
     verify(repository, never()).add(any());
   }
 

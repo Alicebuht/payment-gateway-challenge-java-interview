@@ -133,6 +133,8 @@ class PaymentCapacityIntegrationTest {
     assertThat(body.path("outcomeUnknown").booleanValue()).isEqualTo(unknown);
     assertThat(body.path("retryable").isBoolean()).isTrue();
     assertThat(body.path("retryable").booleanValue()).isEqualTo(retryable);
+    assertThat(result.getResponse().getHeader(HttpHeaders.RETRY_AFTER))
+        .isEqualTo(retryable ? "1" : null);
     assertThat(result.getResponse().getHeader(HttpHeaders.LOCATION)).isNull();
     assertThat(repository.get(id)).isEmpty();
     mvc.perform(get("/payment/" + id).accept(MediaType.APPLICATION_JSON))
