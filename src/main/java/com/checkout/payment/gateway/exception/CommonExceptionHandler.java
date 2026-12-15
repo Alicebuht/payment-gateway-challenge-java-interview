@@ -1,30 +1,89 @@
 package com.checkout.payment.gateway.exception;
 
+import com.checkout.payment.gateway.bank.BankClientException;
+import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.ErrorResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.checkout.payment.gateway.model.RejectedPaymentResponse;
+import com.checkout.payment.gateway.model.ValidationError;
+import java.util.Comparator;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingPathVariableException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @ControllerAdvice
 public class CommonExceptionHandler {
 
-  private static final Logger LOG = LoggerFactory.getLogger(CommonExceptionHandler.class);
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  public ResponseEntity<RejectedPaymentResponse> handleInvalidPaymentRequest(
+      MethodArgumentNotValidException exception) {
+    List<ValidationError> errors = exception.getBindingResult().getAllErrors().stream()
+        .map(error -> new ValidationError(error instanceof FieldError field
+            ? inputField(field.getField()) : "expiry",
+            error.getDefaultMessage() == null ? "is invalid" : error.getDefaultMessage()))
+        .distinct()
+        .sorted(Comparator.comparing(ValidationError::field)
+            .thenComparing(ValidationError::message))
+        .toList();
+    return rejected(errors);
+  }
 
-  @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
-  public ResponseEntity<ErrorResponse> handleInvalidPaymentRequest() {
-    // Framework exception text can include rejected card data or the raw JSON document.
-    return ResponseEntity.badRequest().body(new ErrorResponse("Payment request is invalid"));
+  @ExceptionHandler(HttpMessageNotReadableException.class)
+  public ResponseEntity<RejectedPaymentResponse> handleUnreadablePaymentRequest() {
+    // Framework exception text can include rejected values or the raw JSON document.
+    return rejected(List.of());
+  }
+
+  @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+  public ResponseEntity<ErrorResponse> handleInvalidPaymentId() {
+    return ResponseEntity.badRequest().body(new ErrorResponse("Payment ID is invalid"));
+  }
+
+  @ExceptionHandler(MissingPathVariableException.class)
+  public ResponseEntity<ErrorResponse> handleMissingPaymentId(
+      MissingPathVariableException exception) {
+    String message = exception.isMissingAfterConversion()
+        ? "Payment ID is invalid" : "Request could not be processed";
+    HttpStatus status = exception.isMissingAfterConversion()
+        ? HttpStatus.BAD_REQUEST : HttpStatus.INTERNAL_SERVER_ERROR;
+    return ResponseEntity.status(status).body(new ErrorResponse(message));
+  }
+
+  @ExceptionHandler(BankClientException.class)
+  public ResponseEntity<ErrorResponse> handleBankFailure(BankClientException exception) {
+    HttpStatus status = switch (exception.reason()) {
+      case UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+      case TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
+      case INVALID_RESPONSE -> HttpStatus.BAD_GATEWAY;
+    };
+    // This final exception type exposes only fixed messages, with no upstream cause.
+    return ResponseEntity.status(status).body(new ErrorResponse(exception.getMessage()));
   }
 
   @ExceptionHandler(EventProcessingException.class)
-  public ResponseEntity<ErrorResponse> handleException(EventProcessingException ex) {
-    LOG.error("Exception happened", ex);
+  public ResponseEntity<ErrorResponse> handleException() {
     return new ResponseEntity<>(new ErrorResponse("Page not found"),
         HttpStatus.NOT_FOUND);
+  }
+
+  private static ResponseEntity<RejectedPaymentResponse> rejected(List<ValidationError> errors) {
+    return ResponseEntity.badRequest().body(new RejectedPaymentResponse(PaymentStatus.REJECTED,
+        "Payment request is invalid", errors));
+  }
+
+  private static String inputField(String field) {
+    return switch (field) {
+      case "cardNumber" -> "card_number";
+      case "expiryMonth" -> "expiry_month";
+      case "expiryYear" -> "expiry_year";
+      case "currency", "amount", "cvv" -> field;
+      default -> "request";
+    };
   }
 }

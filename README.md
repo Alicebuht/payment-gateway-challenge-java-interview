@@ -65,9 +65,9 @@ false positive before adding a narrowly scoped, explained exclusion.
 
 These are source/bytecode checks; dependency CVE auditing and code review are separate.
 
-The two Spring MVC loggers that can include rejected card values are held at INFO, including
-when parent/root debug logging is enabled. Retain these class-level guards when changing
-logging settings; see [the logging decision](docs/decisions.md#d13---p3-response-negotiation-and-framework-logging-guards).
+Sensitive Spring MVC and Tomcat request diagnostics are held at INFO, including when
+parent/root logging is DEBUG or TRACE. Retain these class-level guards when changing logging
+settings; see [the logging decisions](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging).
 
 The embedded Tomcat modules are constrained to 10.1.63 as a targeted security update to
 the starter. A local HTTP regression test covers valid and malformed chunked-request trailers;
@@ -82,17 +82,40 @@ for the dependency choice and the limits of this verification.
 | `POST /payment` | Validates the request, calls the bank once, stores an authorized or declined outcome, and returns HTTP 201 with `Location: /payment/{id}`. |
 | `GET /payment/{id}` | Returns the stored safe payment details without calling the bank. |
 
-POST responses use `application/json`. Requests naming only incompatible response media types
-receive HTTP 406 before any bank call or payment creation. Missing `Accept`, JSON, and wildcard
-requests are supported.
+POST and GET responses use `application/json`. Requests naming only incompatible response
+media types receive HTTP 406 before ID conversion, repository lookup, bank calls, or payment
+creation. Missing `Accept`, JSON, and wildcard requests are supported. With these supported
+formats, malformed IDs return 400 and unknown IDs return 404 as described below.
 
 The [request and response examples](docs/decisions.md#d2---gateway-http-and-json-contract)
 define the JSON fields. Stored/returned payments contain a gateway UUID, status, last four
 digits, expiry month/year, currency, and amount. Full card numbers, CVVs, and bank codes stay
 out of storage and responses. Records are held in memory and disappear when the app restarts.
 
-Invalid payment bodies currently return a safe generic HTTP 400. The complete rejection and
-technical-error response contract is the next phase; see [progress](docs/progress.md).
+Invalid payment bodies return HTTP 400 with `status: Rejected` and no payment ID. Validation
+errors include safe field details; `expiry` represents the combined expiry month/year rule:
+
+```json
+{
+  "status": "Rejected",
+  "message": "Payment request is invalid",
+  "errors": [{"field": "card_number", "message": "must contain 14 to 19 digits"}]
+}
+```
+
+Malformed JSON and wrong JSON types omit `errors`. Rejected values and parser diagnostics
+are excluded from responses. Rejected requests do not reach the bank or create a record.
+
+| Error | HTTP status | Safe message |
+| --- | --- | --- |
+| Unparseable or blank payment ID | 400 | `Payment ID is invalid` |
+| Unknown payment ID | 404 | `Page not found` |
+| Bank unavailable or connection failure | 503 | `Acquiring bank is unavailable` |
+| Local bank connection/read timeout | 504 | `Acquiring bank request timed out` |
+| Other bank status or invalid bank response | 502 | `Acquiring bank returned an invalid response` |
+
+Lookup and technical errors contain only `message`. Technical failures are not declines;
+they create no record and are not retried. See [the error decisions](docs/decisions.md#d14---p4-rejection-details-and-technical-http-failures).
 
 ## Bank client configuration
 

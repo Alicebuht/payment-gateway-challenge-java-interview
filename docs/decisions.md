@@ -1,8 +1,8 @@
 # Design decisions and assumptions
 
-Status: P1 models/validation, the P2 bank client, and P3 POST processing with safe storage
-and retrieval are implemented. The complete rejection and technical-error HTTP contracts
-remain P4 work. See [progress](progress.md) for verification and the next task.
+Status: P1-P4 models, validation, bank integration, payment creation/retrieval, and safe HTTP
+error contracts are implemented. The runnable demonstration and final assessment review
+remain P5 work. See [progress](progress.md) for verification and the next task.
 These decisions resolve gaps in the supplied assignment. They are not additional requirements
 from Checkout.com. Change a decision when the requirements or evidence warrant it, and update
 its tests and documentation together. A separate approval ceremony is not needed for each choice.
@@ -29,6 +29,11 @@ resilience framework. A single thread-safe in-memory repository is enough.
 Preserve the starter's `GET /payment/{id}` and add `POST /payment`. The bank's separate route
 remains `/payments`. `@RestController("api")` in the starter names a bean; it does not add
 an `/api` route prefix.
+
+Both gateway mappings produce `application/json`. Missing `Accept`, JSON, and wildcard
+requests are supported. Incompatible response formats return 406 during handler selection,
+before validation, ID conversion, repository access, or bank calls. See [D15](#d15---p4-lookup-negotiation-and-request-logging)
+for the retrieval error-handling reason and logging guards.
 
 Keep snake_case on input and the starter's camelCase response fields. The assignment does
 not mandate routes or naming. Retaining the existing retrieval contract limits unrelated
@@ -96,8 +101,8 @@ P1 implementation: `PostPaymentRequest` is an immutable record with Jakarta cons
 its `toString()` redacts the entire request. `FutureExpiryValidator` receives the application's
 UTC `Clock` through constructor injection using Spring's constraint validator factory. Missing
 or invalid-range months are left to field constraints; unsupported years produce a validation
-failure. Expiry failures are class-level violations, so the future HTTP error mapper must
-include global validation errors as well as field errors.
+failure. Expiry failures are class-level violations; the HTTP error mapper includes them
+alongside field errors, using the logical field name `expiry`.
 
 `JacksonConfiguration` rejects scalar coercion for integer, textual, and boolean types through
 Boot's shared mapper customizer. P2 requires an actual JSON boolean for the bank's `authorized`
@@ -162,11 +167,12 @@ reconciliation and idempotency are outside this assessment's scope.
 
 ## D6 - Errors and rejection semantics
 
-The table defines the final error contract. P3 supplies a safe generic HTTP 400 for invalid
-payment bodies; P4 adds `Rejected`, detailed validation errors, and bank HTTP error mapping.
+P4 implements this error contract. Invalid payment bodies return `Rejected`; validation
+failures include safe field/global errors, while JSON-binding failures use the generic message.
 
 | Situation | HTTP response | Bank call / stored payment |
 | --- | --- | --- |
+| Unsupported POST/GET response media type | 406 before validation or ID conversion | No bank call, repository lookup, or write |
 | Invalid POST fields, malformed JSON, or wrong JSON types | 400, `status: Rejected`, safe message and optional field errors | No bank call; no record |
 | Malformed retrieval UUID | 400, safe message | No bank call; no new record |
 | Payment UUID not found | 404, safe message | No bank call; no new record |
@@ -335,7 +341,7 @@ does not prove the bank failed to charge the card. See the
 
 Translate failures to `BankClientException` with a safe fixed message and a `Reason`:
 
-| Reason | Bank condition | Planned gateway HTTP status in P4 |
+| Reason | Bank condition | Gateway HTTP status |
 | --- | --- | --- |
 | `UNAVAILABLE` | HTTP 503 or non-timeout connection/I/O failure | 503 |
 | `TIMEOUT` | Connect/read timeout, including a wrapped timeout cause | 504 |
@@ -355,7 +361,7 @@ Use `MockRestServiceServer` with the production configuration for contract, stri
 error classification, single-attempt, and redaction tests. Separate configuration-binding
 tests reject unsafe URLs and unlimited/overflowed timeouts. These tests need no Docker or
 live bank. They verify the client boundary; P3 integration tests cover POST orchestration.
-The complete public error responses remain P4, and the supplied simulator smoke check remains P5.
+P4 integration tests verify the public error responses; the simulator smoke check remains P5.
 
 ## D11 - P2 response-reading failures
 
@@ -395,8 +401,8 @@ receive separate IDs; idempotency remains outside the assessment scope.
 Bring a minimal part of P4 forward: handle validation and JSON-binding exceptions with a
 fixed, generic HTTP 400 message, without logging or retaining the exception. Framework
 diagnostics can contain rejected field values or raw JSON. Exposing POST in P3 must preserve
-the existing rule against logging PAN/CVV. The explicit `Rejected` body, optional field/global
-errors, bad-UUID handling, and technical-error HTTP mapping remain P4 work.
+the existing rule against logging PAN/CVV. P4 completes the explicit `Rejected` body, safe
+field/global errors, bad-UUID handling, and technical-error HTTP mapping.
 
 Use full-context MockMvc tests with the real controller, service, bank client, mapper,
 validator, and repository, stubbing only bank HTTP through `MockRestServiceServer`. A fixed
@@ -437,3 +443,69 @@ TRACE. They inspect formatted log events and exception diagnostics for synthetic
 values, assert that other verbose diagnostics remain active, and restore logger state in
 `finally`. No new dependency or analysis exclusion is needed. See [progress](progress.md)
 for the before/after verification results.
+
+## D14 - P4 rejection details and technical HTTP failures
+
+Use a separate immutable `RejectedPaymentResponse` containing `status: Rejected`, the fixed
+message `Payment request is invalid`, and an optional `errors` list. Each `ValidationError`
+contains only a field name and a controlled constraint message. Map Java names to the public
+snake_case input names; report the combined month/year violation under the logical field
+`expiry`. Sort and deduplicate details for deterministic output, and copy the list so the
+response owns immutable metadata. Do not copy rejected values, binding results, exception
+messages, or constraint attributes into the response. The current constraint messages are
+application-controlled constants.
+
+Malformed documents, wrong JSON types, scalar coercion, and overflow return the same rejected
+status/message without field details. This keeps parser diagnostics and raw JSON private.
+Rejection happens before controller/service processing, so it has no ID, bank call, or save.
+
+Map the final, sanitized `BankClientException` reasons to 503/504/502 as specified in D6.
+Only this exception's fixed message is reused; it retains no upstream body or cause. Technical
+errors use the existing message-only `ErrorResponse` and have no payment status or ID.
+The service already propagates these failures before saving, and no retry is introduced.
+
+Keep the existing Spring/JDK UUID conversion. Unparseable IDs return a fixed safe HTTP 400
+message. Spring 6.0.13 also treats whitespace-only input as a missing variable after conversion;
+map that client-input case explicitly to 400 rather than 500. A genuinely missing binding
+remains an internal error with a generic message. Preserve the existing unknown-ID 404 body,
+`Page not found`. Expected client/not-found outcomes no longer produce application stack-trace
+logs, and the P3 response-negotiation and framework-logging guards remain in force.
+
+Use full-context tests with a shared fixed UTC clock, a real bank client and repository,
+mocked bank HTTP, and a repository spy. Cover required/null/blank fields, validation boundaries,
+global expiry errors, binding/overflow/document failures, long amounts and year rollover,
+bank HTTP/transport/body/header failures, response-read timeouts, and lookup errors. Rejected
+requests have no bank expectation; technical failures expect one attempt. Both prohibit writes.
+The existing success, verbose-log, and masking regressions remain active. No production
+test-only repository API, dependency, or analysis exclusion is added.
+
+## D15 - P4 lookup negotiation and request logging
+
+The P4 review reproduced two malformed-ID logging paths. With an incompatible `Accept`,
+the JSON exception response could not be written. Spring fell back to the original UUID
+conversion exception and logged the raw ID at WARN. Independently, the production
+`DispatcherServlet` logged the raw URI when parent web logging was DEBUG or TRACE. A client
+mistakenly sending a PAN as the ID would therefore put it in logs despite the safe advice.
+
+Declare JSON on GET as well as POST. Reject incompatible formats during handler selection,
+before UUID conversion or repository access. This deliberately gives media negotiation
+precedence: an unsupported GET format returns 406 even when the ID is malformed or missing
+from storage. Missing `Accept`, JSON, and wildcard requests retain 200/400/404 lookup behavior.
+The error mapper and existing UUID conversion remain unchanged.
+
+Keep `org.springframework.web.servlet.DispatcherServlet` at INFO alongside the two D13 MVC
+guards. Real-server root TRACE verification also exposed raw request data in
+`org.apache.coyote.http11.Http11InputBuffer` and
+`org.apache.catalina.authenticator.AuthenticatorBase`; keep these exact categories at INFO.
+Retain warnings/errors and other verbose diagnostics. Explicitly overriding these leaf
+levels can expose sensitive request data and is outside the guarded logging configuration.
+
+Add embedded-Tomcat HTTP tests rather than relying only on MockMvc: its test dispatcher uses
+a different logger category. Cover malformed/blank/unknown IDs and both stored final outcomes
+with incompatible, missing, JSON, and wildcard `Accept`. Verify no bank calls or writes and
+no repository access for rejected formats. Capture formatted log events and exception text
+under parent web and root DEBUG/TRACE, require other verbose web events to remain active,
+and restore logger state in `finally`. Log capture is synchronized with the server threads.
+The test caller's JDK HTTP-client wire logger is held at INFO in test configuration only;
+gateway/server diagnostics are captured without filtering. No dependency or analysis
+exclusion is added. See [progress](progress.md) for before/after results.

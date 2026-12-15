@@ -23,15 +23,14 @@ import ch.qos.logback.core.read.ListAppender;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.repository.PaymentsRepository;
+import com.checkout.payment.gateway.support.PaymentTestConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,13 +43,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -64,7 +60,7 @@ import org.springframework.web.client.RestTemplate;
 
 @SpringBootTest(properties = "bank.base-url=http://localhost:8080")
 @AutoConfigureMockMvc
-@Import(PaymentProcessingIntegrationTest.FixedTimeConfiguration.class)
+@Import(PaymentTestConfiguration.class)
 @ExtendWith(OutputCaptureExtension.class)
 class PaymentProcessingIntegrationTest {
 
@@ -146,6 +142,7 @@ class PaymentProcessingIntegrationTest {
     bank.verify();
     bank.reset();
 
+    Assertions.assertNotNull(location);
     mvc.perform(get(location))
         .andExpect(status().isOk())
         .andExpect(MockMvcResultMatchers.content().json(createdBody, true));
@@ -264,17 +261,9 @@ class PaymentProcessingIntegrationTest {
     }
     JsonNode json = objectMapper.readTree(response);
     assertThat(json.get("message").asText()).isEqualTo("Payment request is invalid");
+    assertThat(json.get("status").asText()).isEqualTo("Rejected");
     assertThat(json.has("id")).isFalse();
     verify(repository, never()).add(any());
   }
 
-  @TestConfiguration(proxyBeanMethods = false)
-  static class FixedTimeConfiguration {
-
-    @Bean
-    @Primary
-    Clock paymentProcessingClock() {
-      return Clock.fixed(Instant.parse("2026-12-14T12:00:00Z"), ZoneOffset.UTC);
-    }
-  }
 }
