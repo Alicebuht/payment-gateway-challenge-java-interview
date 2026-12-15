@@ -1,5 +1,6 @@
 package com.checkout.payment.gateway.controller;
 
+import com.checkout.payment.gateway.model.ErrorResponse;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.model.PaymentFailureResponse;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
@@ -32,7 +33,10 @@ public class PaymentGatewayController {
   }
 
   @PostMapping(value = "/payment", produces = MediaType.APPLICATION_JSON_VALUE)
-  @ApiResponse(responseCode = "201", description = "Authorized or declined payment created")
+  @ApiResponse(responseCode = "201", description = "Authorized or declined payment created",
+      headers = @Header(name = HttpHeaders.LOCATION, required = true,
+          description = "Relative URI for retrieving the payment",
+          schema = @Schema(type = "string", format = "uri-reference")))
   @ApiResponse(responseCode = "400", description = "Invalid payment request",
       content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
           schema = @Schema(implementation = RejectedPaymentResponse.class)))
@@ -57,6 +61,15 @@ public class PaymentGatewayController {
   }
 
   @GetMapping(value = "/payment/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+  @ApiResponse(responseCode = "200", description = "Stored payment")
+  @ApiResponse(responseCode = "400", description = "Invalid payment ID",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+          schema = @Schema(implementation = ErrorResponse.class)))
+  @ApiResponse(responseCode = "404", description = "Payment not found",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+          schema = @Schema(implementation = ErrorResponse.class)))
+  @ApiResponse(responseCode = "406", description = "Unsupported response format",
+      content = @Content)
   public ResponseEntity<Payment> getPaymentById(@PathVariable UUID id) {
     return new ResponseEntity<>(paymentGatewayService.getPaymentById(id), HttpStatus.OK);
   }
