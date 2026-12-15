@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,7 +24,7 @@ public class PaymentGatewayController {
     this.paymentGatewayService = paymentGatewayService;
   }
 
-  @PostMapping("/payment")
+  @PostMapping(value = "/payment", produces = MediaType.APPLICATION_JSON_VALUE)
   public ResponseEntity<Payment> processPayment(@Valid @RequestBody PostPaymentRequest request) {
     Payment payment = paymentGatewayService.processPayment(request);
     return ResponseEntity.created(URI.create("/payment/" + payment.id())).body(payment);

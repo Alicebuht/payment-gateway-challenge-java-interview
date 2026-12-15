@@ -411,3 +411,29 @@ field and combined-expiry validation, numeric PAN coercion, malformed JSON, and 
 documents, with no bank call/write or sensitive response/request-time log output. P4 expands
 these samples into the complete error-contract matrix. No dependency or persistence layer
 is added, and the existing constructor-specific injection filter keeps its narrow scope.
+
+## D13 - P3 response negotiation and framework logging guards
+
+The P3 review showed that an unsupported `Accept` header could fail response conversion
+after authorization and storage, returning HTTP 406 without a gateway ID. Declare
+`application/json` as the POST mapping's producible media type so incompatible response
+formats are rejected during handler selection, before validation, bank calls, or writes.
+Missing `Accept`, JSON, and wildcard requests keep the existing creation/retrieval contract.
+This prevents a known local response incompatibility from becoming a payment attempt;
+idempotency and recovery from lost network responses remain outside this assessment.
+
+Safe exception advice alone does not prevent Spring's own debug diagnostics from including
+rejected values. Keep `org.springframework.web.method.HandlerMethod` and
+`org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver`
+at INFO even when parent/root logging is DEBUG or TRACE. Warnings, errors, and other
+framework/application diagnostics remain available. Retain these class-level guards when
+changing logging settings; enabling verbose logging on these two categories can expose
+validation or JSON-binding data.
+
+Regression tests reject XML, plain-text, and PDF response requests with no bank call or save,
+and exercise both final outcomes with missing, JSON, and wildcard `Accept`. Logging tests
+exercise validation and numeric-PAN binding failures with parent web logging at DEBUG and
+TRACE. They inspect formatted log events and exception diagnostics for synthetic sensitive
+values, assert that other verbose diagnostics remain active, and restore logger state in
+`finally`. No new dependency or analysis exclusion is needed. See [progress](progress.md)
+for the before/after verification results.

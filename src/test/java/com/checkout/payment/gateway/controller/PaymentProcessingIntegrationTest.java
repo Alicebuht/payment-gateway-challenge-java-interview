@@ -15,6 +15,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.repository.PaymentsRepository;
@@ -31,9 +36,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -51,6 +58,7 @@ import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.web.client.RestTemplate;
 
@@ -92,9 +100,9 @@ class PaymentProcessingIntegrationTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = PaymentStatus.class, names = {"AUTHORIZED", "DECLINED"})
-  void createsThenRetrievesTheSameSafePaymentWithoutAnotherBankCall(PaymentStatus expected)
-      throws Exception {
+  @MethodSource("finalOutcomesAndResponseFormats")
+  void createsThenRetrievesTheSameSafePaymentWithoutAnotherBankCall(PaymentStatus expected,
+      String accept) throws Exception {
     boolean authorized = expected == PaymentStatus.AUTHORIZED;
     bank.expect(ExpectedCount.once(), requestTo("http://localhost:8080/payments"))
         .andExpect(method(HttpMethod.POST))
@@ -107,9 +115,15 @@ class PaymentProcessingIntegrationTest {
             + ",\"authorization_code\":\"" + (authorized ? BANK_CODE : "") + "\"}",
             MediaType.APPLICATION_JSON));
 
-    MvcResult created = mvc.perform(post("/payment").contentType(MediaType.APPLICATION_JSON)
-            .content(VALID_REQUEST))
+    MockHttpServletRequestBuilder request = post("/payment")
+        .contentType(MediaType.APPLICATION_JSON).content(VALID_REQUEST);
+    if (!accept.isEmpty()) {
+      request.accept(accept);
+    }
+    MvcResult created = mvc.perform(request)
         .andExpect(status().isCreated())
+        .andExpect(MockMvcResultMatchers.content().contentTypeCompatibleWith(
+            MediaType.APPLICATION_JSON))
         .andExpect(jsonPath("$", aMapWithSize(7)))
         .andExpect(jsonPath("$.status").value(expected.getName()))
         .andExpect(jsonPath("$.cardNumberLastFour").value("0001"))
@@ -137,6 +151,65 @@ class PaymentProcessingIntegrationTest {
         .andExpect(MockMvcResultMatchers.content().json(createdBody, true));
 
     verify(repository).add(payment);
+  }
+
+  static Stream<Arguments> finalOutcomesAndResponseFormats() {
+    return Stream.of(PaymentStatus.AUTHORIZED, PaymentStatus.DECLINED)
+        .flatMap(outcome -> Stream.of("", MediaType.APPLICATION_JSON_VALUE, MediaType.ALL_VALUE)
+            .map(accept -> Arguments.of(outcome, accept)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"application/xml", "text/plain", "application/pdf"})
+  void rejectsUnsupportedResponseFormatsBeforeCallingTheBankOrSaving(String accept)
+      throws Exception {
+    mvc.perform(post("/payment").contentType(MediaType.APPLICATION_JSON)
+            .accept(accept).content(VALID_REQUEST))
+        .andExpect(status().isNotAcceptable())
+        .andExpect(MockMvcResultMatchers.header().doesNotExist(HttpHeaders.LOCATION));
+
+    verify(repository, never()).add(any());
+  }
+
+  @ParameterizedTest
+  @MethodSource("verboseLoggingFailures")
+  void keepsRejectedCardDataOutOfFrameworkDiagnostics(Level level, String body,
+      CapturedOutput output) throws Exception {
+    Logger webLogger = (Logger) LoggerFactory.getLogger("org.springframework.web");
+    Level previousLevel = webLogger.getLevel();
+    boolean previousAdditive = webLogger.isAdditive();
+    ListAppender<ILoggingEvent> events = new ListAppender<>();
+    events.start();
+    webLogger.addAppender(events);
+    webLogger.setAdditive(false);
+    webLogger.setLevel(level);
+    try {
+      assertRejected(body, output, NUMERIC_CARD_NUMBER, CVV + "x");
+
+      assertThat(events.list).anySatisfy(event ->
+          assertThat(event.getLevel()).isIn(Level.DEBUG, Level.TRACE));
+      for (ILoggingEvent event : events.list) {
+        String exception = event.getThrowableProxy() == null ? ""
+            : ThrowableProxyUtil.asString(event.getThrowableProxy());
+        assertThat(event.getFormattedMessage() + exception)
+            .doesNotContain(CARD_NUMBER, NUMERIC_CARD_NUMBER, CVV + "x")
+            .doesNotContainPattern("(?<![0-9])" + CVV + "(?![0-9])");
+      }
+    } finally {
+      webLogger.setLevel(previousLevel);
+      webLogger.setAdditive(previousAdditive);
+      webLogger.detachAppender(events);
+      events.stop();
+    }
+  }
+
+  static Stream<Arguments> verboseLoggingFailures() {
+    String invalidFields = VALID_REQUEST.replace(CARD_NUMBER, CARD_NUMBER + "x")
+        .replace("\"" + CVV + "\"", "\"" + CVV + "x\"");
+    String numericPan = VALID_REQUEST.replace("\"" + CARD_NUMBER + "\"", NUMERIC_CARD_NUMBER);
+    return Stream.of(Level.DEBUG, Level.TRACE)
+        .flatMap(level -> Stream.of(invalidFields, numericPan)
+            .map(body -> Arguments.of(level, body)));
   }
 
   @ParameterizedTest

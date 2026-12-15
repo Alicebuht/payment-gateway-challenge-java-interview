@@ -1,18 +1,19 @@
 # Progress and continuation
 
-Updated: 2026-12-14 (Europe/Tallinn).
+Updated: 2026-12-15 (Europe/Tallinn).
 
 ## Current state
 
-- User authorized P3 on `P3/payment-gateway`, with relevant tests and updated documentation.
-- Branch: `P3/payment-gateway`, created from clean `dev` at `a382073` (P2 merge).
+- User authorized fixes for both P3 review findings (F1/F2), with regression tests and
+  updated documentation, on the existing `P3/payment-gateway` branch.
+- P3's initial implementation is committed at `a11f0b2`, following the P2 merge `a382073`.
   P2 and its review fixes are committed at `d605df0`; P1 is also included. Check live Git
   before continuing; these identifiers are a session snapshot.
 - P3 is implemented and verified: POST validates, calls the bank, stores a safe final outcome,
   and returns a retrievable payment. Basic safe HTTP 400 handling was brought forward to
   protect the new endpoint. Complete rejection/technical-error responses remain P4.
-- This session's changes remain uncommitted. No commits, pushes, pull requests, or staging
-  changes were made. The checkout and Git index were clean when P3 began.
+- This session's review fixes remain uncommitted. No commits, pushes, pull requests, or staging
+  changes were made. The checkout and Git index were clean when this fix session began.
 
 ## Implementation checklist
 
@@ -22,6 +23,7 @@ Updated: 2026-12-14 (Europe/Tallinn).
 - [x] P2: acquiring bank client, validated configuration, and deterministic contract tests.
 - [x] P2 review fixes: sanitize numeric-header failures and classify response-read timeouts.
 - [x] P3: POST processing, safe storage, and GET round trips.
+- [x] P3 review fixes: reject unsupported response formats before processing; guard verbose logs.
 - [ ] P4: complete rejection/technical-error contracts and HTTP boundary coverage.
 - [ ] P5: full runnable README, simulator demo, and final review.
 
@@ -57,6 +59,22 @@ See [the plan](implementation-plan.md) for slice definitions and acceptance chec
   to match the service's repository/bank injection signature. No new exclusion pattern or
   dependency was introduced.
 
+## P3 review fixes
+
+- F1: POST now declares `application/json` as its producible media type. XML, plain-text,
+  and PDF response requests receive 406 during handler selection, before bank calls or writes.
+  Missing, JSON, and wildcard `Accept` retain the authorized/declined creation and GET flow.
+- F2: the two framework categories that can log raw validation/binding diagnostics are kept
+  at INFO, even when parent/root logging is verbose. Tests capture structured log messages
+  and exception details at parent DEBUG/TRACE, verify sensitive values are absent, and prove
+  other verbose diagnostics remain active. Logger state is restored after every case.
+- All seven focused regression cases failed against the reviewed code before the fixes:
+  three detected unexpected bank calls and four detected raw values in framework diagnostics.
+  The expanded success matrix adds four more cases for supported response formats.
+- No dependency or analysis exclusion was added. The README and acceptance matrix now record
+  these boundaries. See [D13](decisions.md#d13---p3-response-negotiation-and-framework-logging-guards)
+  for the trade-offs and operational logging policy.
+
 ## Existing behavior retained
 
 - Required fields, ASCII PAN/CVV rules, GBP/USD/EUR, positive long amounts, strictly future
@@ -77,17 +95,18 @@ With JDK 17, the following full build passed:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
-.\gradlew.bat build --no-daemon --continue
+.\gradlew.bat build --no-daemon --continue --offline
 ```
 
-- **256 tests across ten classes**, with zero failures, errors, or skips. P3 adds 14 cases
-  to the 242-test P2 baseline: six service cases and eight application integration cases.
+- **267 tests across ten classes**, with zero failures, errors, or skips. The review fixes
+  add 11 cases to the 256-test P3 baseline: three unsupported formats, four supported-format
+  success cases, and four DEBUG/TRACE validation/binding cases.
 - `checkstyleMain`, `checkstyleTest`, `spotbugsMain`, and `spotbugsTest` passed. Both SpotBugs
   reports confirm FindSecBugs is enabled, with zero unexcluded findings, analysis errors,
   or missing classes. Executable and plain JARs were produced.
 - Local documentation links/anchors, changed-file whitespace/EditorConfig, Java line lengths,
   XML configuration, and `git diff --check` were checked. No files are staged; HEAD remains
-  the P2 merge `a382073`.
+  the initial P3 commit `a11f0b2`.
 - `.editorconfig`, `imposters/`, framework/tool versions, and dependencies remain unchanged.
 - Tests use no Docker or live bank. The supplied simulator was not started for P3; its smoke
   sequence remains P5. Before final submission, run `clean build` and the simulator checks

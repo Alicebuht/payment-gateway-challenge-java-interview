@@ -65,6 +65,10 @@ false positive before adding a narrowly scoped, explained exclusion.
 
 These are source/bytecode checks; dependency CVE auditing and code review are separate.
 
+The two Spring MVC loggers that can include rejected card values are held at INFO, including
+when parent/root debug logging is enabled. Retain these class-level guards when changing
+logging settings; see [the logging decision](docs/decisions.md#d13---p3-response-negotiation-and-framework-logging-guards).
+
 The embedded Tomcat modules are constrained to 10.1.63 as a targeted security update to
 the starter. A local HTTP regression test covers valid and malformed chunked-request trailers;
 normal tests still need no bank simulator or Docker. The shared Jackson mapper also rejects
@@ -77,6 +81,10 @@ for the dependency choice and the limits of this verification.
 | --- | --- |
 | `POST /payment` | Validates the request, calls the bank once, stores an authorized or declined outcome, and returns HTTP 201 with `Location: /payment/{id}`. |
 | `GET /payment/{id}` | Returns the stored safe payment details without calling the bank. |
+
+POST responses use `application/json`. Requests naming only incompatible response media types
+receive HTTP 406 before any bank call or payment creation. Missing `Accept`, JSON, and wildcard
+requests are supported.
 
 The [request and response examples](docs/decisions.md#d2---gateway-http-and-json-contract)
 define the JSON fields. Stored/returned payments contain a gateway UUID, status, last four
