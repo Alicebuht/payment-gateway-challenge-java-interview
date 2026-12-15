@@ -19,6 +19,7 @@ public final class BankClientException extends RuntimeException {
   }
 
   public enum Reason {
+    CONNECT_FAILED("Acquiring bank is unavailable"),
     UNAVAILABLE("Acquiring bank is unavailable"),
     TIMEOUT("Acquiring bank request timed out"),
     INVALID_RESPONSE("Acquiring bank returned an invalid response");

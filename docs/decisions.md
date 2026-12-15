@@ -108,7 +108,9 @@ is lost or malformed. See [D18](#d18---unknown-outcomes-and-attempt-diagnostics)
 | Invalid POST fields/document/types | 400 Rejected, fixed message, optional safe errors | No bank call or record; no attempt reference |
 | Malformed retrieval UUID | 400, fixed message | No bank call or new record |
 | Unknown UUID | 404, legacy `Page not found` message | Repository lookup only |
-| Bank HTTP 503 or recognized connection/DNS/TLS setup failure | 503, safe failure metadata | One attempt at most; no record |
+| Local payment-processing capacity exhausted | 503, known unprocessed outcome, retryable | No bank call or record |
+| Recognized connection, DNS or TLS setup failure | 503, known unprocessed outcome, retryable | No payment sent or stored |
+| Bank HTTP 503 | 503, unknown outcome, no retry | One bank call, no record |
 | Local connect/read timeout | 504, safe failure metadata | One attempt at most; no record |
 | Other status, malformed/missing response, or unclassified I/O failure | 502, safe failure metadata | One attempt; no record |
 
@@ -116,8 +118,8 @@ A validation response contains `status: Rejected`, `message: Payment request is 
 and optional `errors` containing controlled field/message pairs. JSON syntax/type failures
 omit `errors`; parser diagnostics and rejected values are private. Rejected requests have no ID.
 
-Lookup errors contain `message` only. Bank failures additionally expose a diagnostic UUID,
-`outcomeUnknown: true`, and `retryable: false`; they do not have a payment ID or payment status:
+Lookup errors contain `message` only. Attempt failures carry a diagnostic UUID and two flags.
+A local timeout produces the following response.
 
 ```json
 {
@@ -128,9 +130,8 @@ Lookup errors contain `message` only. Bank failures additionally expose a diagno
 }
 ```
 
-HTTP status describes the technical failure, not whether money moved. Upstream HTTP 504 maps
-to 502; gateway 504 identifies a local timeout. The flags conservatively apply to every bank
-failure, including connection failures. They prohibit assuming that another POST is safe.
+Upstream HTTP 504 maps to 502. Gateway 504 identifies a local timeout. See
+[D18](#d18---unknown-outcomes-and-attempt-diagnostics) for the retry decision.
 
 ## D7 - Test the boundaries without Docker
 
@@ -165,7 +166,7 @@ Keep `.editorconfig` and `imposters/` unchanged. The filters are limited to:
 
 - `SPRING_ENDPOINT`, informational endpoint inventory rather than a vulnerability finding.
 - Constructor-specific `EI_EXPOSE_REP2` for `PaymentGatewayService(PaymentsRepository,
-  AcquiringBankClient)` and `AcquiringBankClient(RestTemplate, BankClientProperties)`.
+  AcquiringBankClient, GatewayCapacityProperties)` and `AcquiringBankClient(RestTemplate, BankClientProperties)`.
   Shared configured dependencies are intentional; copying them would break the flow.
 - `UNENCRYPTED_SOCKET` for the exact loopback-only method
   `TomcatRequestParsingTest.validatesTrailersEvenWhenTheApplicationHandlesTheReadFailure`.
@@ -210,10 +211,11 @@ become unlimited timeouts. Environment overrides are documented in README.
 `BankClientException` retains only a fixed message and Reason. Never retain upstream bodies
 or causes, whose parser/header diagnostics may contain sensitive input.
 
-Classify any causal socket/HTTP timeout as TIMEOUT. For transport access errors, recognized
-connection/DNS/TLS failures are UNAVAILABLE; other I/O failures, including EOF or connection
-reset after receipt, are INVALID_RESPONSE. This is a technical classification and does not
-establish a reliable request-sent or charge-completed boundary.
+Timeout causes take precedence and map to TIMEOUT. The configured JDK transport connects
+before writing the payment. For transport access errors we treat `ConnectException`,
+`UnknownHostException` and `SSLHandshakeException` as connection setup failures
+(`CONNECT_FAILED`). Recheck this assumption if the transport or replay policy changes.
+Other I/O failures, including EOF and connection reset, map to INVALID_RESPONSE.
 
 Malformed numeric headers can throw `NumberFormatException`; media types can fail before JSON
 conversion. Normalize these known errors rather than catching arbitrary programming defects.
@@ -223,8 +225,8 @@ other unexpected statuses are INVALID_RESPONSE. No automatic retry is introduced
 
 ## D12 - Payment creation and the validation boundary
 
-Apply `@Valid` at POST before service orchestration. The service allocates an attempt UUID,
-calls the bank once, then constructs/saves one safe immutable payment only after a definite
+Apply `@Valid` before service orchestration. The service allocates an attempt UUID and checks
+capacity. Admitted requests call the bank once and store a payment only after a definite
 valid decision. On success, the attempt UUID becomes the stored payment ID. Derive only the
 last four digits; do not retain the request or bank code. Return that same value for POST/GET.
 
@@ -293,20 +295,57 @@ instead of relying solely on remembered internal class names.
 
 ## D18 - Unknown outcomes and attempt diagnostics
 
-Every technical bank failure returns `attemptId`, a safe message, `outcomeUnknown: true`, and
-`retryable: false`. Allocate the UUID before the call. It identifies the gateway attempt and
-its warning, not a stored payment, bank transaction, idempotency key, or reconciliation record.
-GET of a failed attempt ID returns 404. Subsequent POSTs create independent attempts.
+A 503 can come from the gateway or the bank. Use the cause to set retry guidance.
 
-Emit one WARN per typed bank failure with attempt UUID, controlled reason identifier, and
-elapsed milliseconds from monotonic `System.nanoTime`. Do not log request fields, exception
-objects/causes, raw bank bodies, or headers. Declines and validation rejections are not bank
-technical failures and produce no such warning. A diagnostic reference supports investigation
-without promising durable reconciliation or financial certainty.
+- For local capacity rejection or `CONNECT_FAILED`, the gateway did not send the payment.
+  Return `outcomeUnknown: false` and `retryable: true`. A later POST is a new attempt.
+- An upstream 503, missing or invalid response, or timeout leaves the outcome unconfirmed.
+  Return `outcomeUnknown: true` and `retryable: false`. The same timeout exception can occur
+  during connection or response reading, so the gateway does not guess from error text.
 
-A 502/503/504 response alone does not make a POST safe to repeat. The HTTP standard cautions
-against automatic retries of non-idempotent methods without knowing that repeating is safe
-or the original request was not applied. See [RFC 9110 section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
-Without a reliable transport-phase signal, conservatively mark all bank technical outcomes
-unconfirmed, including setup failures. Do not infer request-sent state from exception text.
-This adds no automatic retries, idempotency, durable attempt store, or reconciliation workflow.
+The gateway never retries a POST automatically. See [RFC 9110 section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+Each bank failure produces one WARN with the local `attemptId`, reason and elapsed milliseconds.
+Exclude request fields, upstream headers, bodies and exception objects. A failed attempt has
+no payment record. GET returns 404 even when the bank may have processed it.
+
+For an unknown outcome, retain the reference and investigate with the bank before resubmitting.
+The simulator has no reconciliation API and never receives the gateway UUID. In production,
+persist a pending attempt before sending, associate it with a merchant-scoped idempotency
+key and pass a supported reference to the bank. Keep uncertain attempts open, reconcile
+them against bank status or settlement data, and expose the resolved outcome to the merchant.
+This would require durable shared storage, merchant authentication, HTTPS and a retention
+policy. The assessment stores only confirmed decisions.
+
+## D19 - Bank concurrency and measured local capacity
+
+Use `Semaphore.tryAcquire()` with a positive `gateway.max-concurrent-payments` limit
+(default 32 per instance). A permit covers the bank call and final map write. Release it in
+`finally`. Validate and negotiate the response before admission. GET bypasses the semaphore.
+
+Reject excess POSTs immediately. A short wait could absorb brief bursts, but every waiter
+would occupy a servlet thread while the bank is slow. Immediate rejection favors responsive
+lookups at the cost of more busy responses. Tune the limit to measured bank capacity.
+The gateway returns 503 with `Gateway payment processing is busy` and the flags in D18.
+Log the first rejected UUID at INFO and sample at most one every ten seconds per instance.
+The sample indicates saturation without flooding logs. It cannot count all rejections or
+trace every busy ID.
+
+Keep the original `ConcurrentHashMap` and retain all completed payments until process exit.
+Storage limits or eviction would introduce extra retention and admission semantics beyond
+this take-home. The map can grow, data is not durable, and multiple instances do not share
+records. The concurrency guard does not change those documented limits.
+
+Use the existing JDK HTTP client/server and JUnit for an opt-in Gradle `loadTest`. Its real
+embedded gateway and bank stub bind to loopback on random ports. Warm up 50 transactions,
+then run healthy traffic (300 transactions, 4 clients), slow-bank overload (400, 32 clients,
+100 ms simulated bank work), and recovery (100, 4 clients), with the payment limit set to 8.
+Each transaction POSTs then GETs either its created payment or a known seed payment. Ten
+percent of POSTs are invalid; valid traffic includes both authorization and decline.
+
+Assert one bank request per created payment, no calls for invalid/busy requests, a peak no
+higher than 8, successful lookup for every transaction, and no overload after recovery.
+Report status counts, bank calls/peak, throughput, and nearest-rank p50/p95/p99 POST/GET
+latency. Measurements exclude warmup and have no machine-dependent latency pass threshold.
+This is a finite closed-loop local experiment: gateway, stub, and generator share one JVM,
+so results include generator/JIT/host contention and are not production capacity or an SLA.
+The tagged test is excluded from normal `check`; its source still passes normal quality gates.

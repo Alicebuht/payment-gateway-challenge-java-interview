@@ -1,8 +1,22 @@
 # Payment gateway assessment
 
-A Java 17 / Spring Boot 3.1.5 gateway that validates card payments, calls the supplied
-acquiring-bank simulator once, and stores authorized or declined outcomes for retrieval.
-Only the last four card digits and the required payment metadata are stored and returned.
+## For reviewers
+
+`POST /payment` validates the request, checks capacity and calls the bank once if admitted.
+Authorization and decline both return 201. Follow `Location` with `GET /payment/{id}` for
+the same seven fields. Invalid input returns 400 Rejected before the bank call.
+
+- **Full card numbers and CVVs** stay transient. Each immutable payment keeps only the last four digits
+  and required metadata. Amounts use integer minor units.
+- **Failure handling** distinguishes a request that could not be sent from a lost bank
+  response. Check `retryable` and `outcomeUnknown` even on 503. The gateway never retries.
+- **Concurrency** defaults to 32 simultaneous payments. Excess POSTs fail immediately,
+  and GET bypasses the limit. The in-memory map grows until restart and is local to one JVM.
+
+With JDK 17, run `./gradlew clean build` (Windows `.\gradlew.bat clean build`).
+For the [demo](#demo), run `docker compose up -d bank_simulator` and follow the
+[loopback instructions](#3-start-the-gateway-in-another-terminal). The [optional load test](#local-load-test) needs no Docker.
+See [design decisions](docs/decisions.md) for assumptions and tradeoffs.
 
 ## Requirements
 
@@ -244,12 +258,12 @@ requests do not reach the bank or create a record.
 | --- | --- | --- |
 | Unparseable/blank payment ID | 400 | `Payment ID is invalid` |
 | Unknown payment UUID | 404 | `Page not found` |
+| Local concurrency limit reached | 503 | `Gateway payment processing is busy` |
 | Bank 503 or recognized connection/DNS/TLS setup failure | 503 | `Acquiring bank is unavailable` |
 | Local bank connection/read timeout | 504 | `Acquiring bank request timed out` |
 | Other bank status, lost/malformed response, or other I/O failure | 502 | `Acquiring bank returned an invalid response` |
 
-Lookup errors contain only `message`. Bank failures include a diagnostic reference and explicit
-uncertainty/retry guidance, for example:
+Lookup errors contain only `message`. A payment timeout returns the following response.
 
 ```json
 {
@@ -260,16 +274,15 @@ uncertainty/retry guidance, for example:
 }
 ```
 
-These flags apply to all bank technical failures, including 503. They do not establish whether
-the bank charged the card. Do not retry automatically; retain the reference and investigate
-the bank outcome before another attempt. The reference correlates with one gateway WARN
-containing its reason and elapsed milliseconds. It is not a bank transaction ID, idempotency
-key, or stored payment; GET of a failed attempt reference returns 404.
+| What happened | `outcomeUnknown` | `retryable` | Merchant action |
+| --- | --- | --- | --- |
+| Gateway busy or connection setup failed before sending (503) | false | true | Try again later once capacity or connectivity returns. |
+| Upstream 503, lost or invalid response (502), or local timeout (504) | true | false | Keep the reference and confirm the outcome with the bank before resubmitting. |
 
-An upstream HTTP 504 maps to 502; gateway 504 identifies a local transport timeout. A dropped
-response after request receipt maps to 502. Technical failures create no payment record and
-the gateway makes no automatic retry. See [the error contract](docs/decisions.md#d6---errors-and-rejection-semantics)
-and [attempt diagnostics](docs/decisions.md#d18---unknown-outcomes-and-attempt-diagnostics).
+A timeout may occur after the bank processed the payment. An upstream HTTP 504 maps to 502.
+The attempt ID helps correlate diagnostics. Failed attempts have no stored payment, so GET
+returns 404 even when the outcome is unknown. That 404 cannot establish whether a charge
+occurred. See [attempt diagnostics and reconciliation](docs/decisions.md#d18---unknown-outcomes-and-attempt-diagnostics).
 
 ## Configuration
 
@@ -279,6 +292,7 @@ and [attempt diagnostics](docs/decisions.md#d18---unknown-outcomes-and-attempt-d
 | `BANK_BASE_URL` | `http://localhost:8080` | Bank base URL; client appends `/payments`, preserving any base path. |
 | `BANK_CONNECT_TIMEOUT` | `2s` | Finite connection timeout. |
 | `BANK_READ_TIMEOUT` | `5s` | Finite response-read timeout. |
+| `GATEWAY_MAX_CONCURRENT_PAYMENTS` | `32` | Maximum simultaneous payment processing attempts; positive integer. |
 
 Bank URLs must be HTTP(S), without credentials, query, or fragment. Timeouts accept units such
 as `250ms` and must be between 1ms and 2147483647ms; invalid configuration fails startup.
@@ -306,6 +320,8 @@ and [D17](docs/decisions.md#d17---jdk-bank-transport-logging-guard).
 Each bank technical failure emits one WARN with a gateway-generated attempt UUID, controlled
 reason identifier, and elapsed milliseconds. Request fields and exception objects are excluded;
 normal declines and validation rejections do not generate this bank-failure warning.
+When capacity is exhausted, the gateway logs a sample attempt ID at INFO at most once
+per ten seconds per instance.
 
 Checkstyle preserves the starter formatting rules. SpotBugs exclusions are narrow and
 explained in [D8](docs/decisions.md#d8---local-quality-and-security-gates). Embedded Tomcat
@@ -325,24 +341,44 @@ Inspections > Java > Declaration redundancy > Unused declaration > Entry points 
 Spring invokes these methods reflectively; the HTTP integration tests exercise them. See
 [JetBrains' annotation entry-point guidance](https://support.jetbrains.com/hc/en-us/articles/40249849079570-IntelliJ-code-analysis-unable-to-recognise-methods-annotated-by-3rd-party-annotations).
 
+## Local load test
+
+With JDK 17 selected, run the optional workload separately from normal `check`:
+
+```powershell
+.\gradlew.bat loadTest --no-daemon
+```
+
+```bash
+./gradlew loadTest --no-daemon
+```
+
+No Docker or extra tool installation is needed. The test owns a gateway and bank stub on
+random loopback ports and stops them afterward. It warms up 50 POST/GET transactions, then
+runs healthy mixed traffic (300 transactions, 4 clients), slow-bank overload (400, 32 clients,
+100 ms bank delay), and recovery (100, 4 clients). The test payment limit is 8. Ten percent of
+POSTs are invalid; the remainder exercise authorization and decline. Each transaction also
+looks up a created or seeded payment, including during overload.
+
+The run checks safe overload responses, successful lookups, no bank retries, observed bank
+concurrency, and recovery. Aggregate results are in `build/reports/loadTest/results.json`;
+JUnit HTML is in `build/reports/tests/loadTest/`. Results include status counts, HTTP requests
+per second, and p50/p95/p99 POST/GET latency, excluding warmup. HTTP throughput and POST
+latencies include expected 400/503 responses; status counts show completed work separately.
+The generator, gateway, and artificial bank share one JVM. The test checks behavior under
+load without imposing a machine-specific latency threshold. See
+[the design choice](docs/decisions.md#d19---bank-concurrency-and-measured-local-capacity).
+
 ## Design and assessment limits
 
-Validation runs before the bank. The service stores an immutable payment only after a valid
-authorization or decline; bank wire DTOs and API/stored data remain distinct. `ConcurrentHashMap`
-provides thread-safe local storage. Amounts remain integral minor units without floating-point
-conversion. The three currencies, positive amount, and rejection of the current expiry month
-are documented assumptions in [D3](docs/decisions.md#d3---validation-boundaries).
+The assessment requires a future expiry month and year, so the current UTC month fails
+validation. See [D3](docs/decisions.md#d3---validation-boundaries) for the alternative
+end-of-month rule, supported currencies and positive amount assumption.
 
-Records disappear on restart and are local to one process. A bank may charge a card before a
-response is lost or the gateway stops; a technical error does not establish that no charge
-occurred. Repeating a POST creates an independent attempt. Automatic retries, idempotency,
-durable reconciliation, database infrastructure, merchant authentication, and deployment
-are outside this assessment's scope.
-
-Before submission, check that the repository's default branch or the branch explicitly shared
-with the recruiter contains the final reviewed work. Verify startup and examples from that
-checkout. Follow the recruiter's delivery instructions; preserve the completed branch until
-the final changes have been reviewed and merged.
+A production gateway would authenticate merchants, use HTTPS to the bank, and share durable
+storage with a retention policy across instances. It would also need [idempotency and
+reconciliation](docs/decisions.md#d18---unknown-outcomes-and-attempt-diagnostics) to resolve
+uncertain outcomes. In this assessment, each POST is an independent attempt.
 
 - [Implementation plan and acceptance matrix](docs/implementation-plan.md)
 - [Design decisions and tradeoffs](docs/decisions.md)

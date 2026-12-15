@@ -9,7 +9,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
 @Configuration
-@EnableConfigurationProperties(BankClientProperties.class)
+@EnableConfigurationProperties({BankClientProperties.class, GatewayCapacityProperties.class})
 public class ApplicationConfiguration {
 
   @Bean

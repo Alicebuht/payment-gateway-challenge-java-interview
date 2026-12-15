@@ -17,6 +17,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.checkout.payment.gateway.bank.AcquiringBankClient;
 import com.checkout.payment.gateway.bank.BankClientException;
 import com.checkout.payment.gateway.bank.BankClientException.Reason;
+import com.checkout.payment.gateway.configuration.GatewayCapacityProperties;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.exception.PaymentAttemptException;
 import com.checkout.payment.gateway.model.Payment;
@@ -52,7 +53,7 @@ class PaymentGatewayServiceTest {
 
   @BeforeEach
   void setUp() {
-    service = new PaymentGatewayService(repository, bank);
+    service = new PaymentGatewayService(repository, bank, new GatewayCapacityProperties(32));
     logger = (Logger) LoggerFactory.getLogger(PaymentGatewayService.class);
     previousLevel = logger.getLevel();
     previousAdditive = logger.isAdditive();

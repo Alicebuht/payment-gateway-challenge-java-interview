@@ -1,5 +1,6 @@
 package com.checkout.payment.gateway.exception;
 
+import com.checkout.payment.gateway.bank.BankClientException.Reason;
 import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.model.ErrorResponse;
 import com.checkout.payment.gateway.model.PaymentFailureResponse;
@@ -59,18 +60,26 @@ public class CommonExceptionHandler {
   public ResponseEntity<PaymentFailureResponse> handleBankFailure(
       PaymentAttemptException exception) {
     HttpStatus status = switch (exception.reason()) {
-      case UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+      case CONNECT_FAILED, UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
       case TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
       case INVALID_RESPONSE -> HttpStatus.BAD_GATEWAY;
     };
-    return ResponseEntity.status(status).body(
-        new PaymentFailureResponse(exception.attemptId(), exception.getMessage()));
+    boolean notSent = exception.reason() == Reason.CONNECT_FAILED;
+    return ResponseEntity.status(status).body(new PaymentFailureResponse(
+        exception.attemptId(), exception.getMessage(), !notSent, notSent));
   }
 
   @ExceptionHandler(PaymentNotFoundException.class)
   public ResponseEntity<ErrorResponse> handlePaymentNotFound() {
     return new ResponseEntity<>(new ErrorResponse("Page not found"),
         HttpStatus.NOT_FOUND);
+  }
+
+  @ExceptionHandler(GatewayCapacityException.class)
+  public ResponseEntity<PaymentFailureResponse> handleGatewayCapacity(
+      GatewayCapacityException exception) {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(new PaymentFailureResponse(
+        exception.attemptId(), exception.getMessage(), false, true));
   }
 
   private static ResponseEntity<RejectedPaymentResponse> rejected(List<ValidationError> errors) {

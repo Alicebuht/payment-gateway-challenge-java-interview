@@ -42,7 +42,22 @@ dependencies {
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags 'load'
+    }
+}
+
+tasks.register('loadTest', Test) {
+    group = 'verification'
+    description = 'Runs a local HTTP load test with an owned loopback bank stub.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'load'
+    }
+    systemProperty 'load.reportDir', layout.buildDirectory.dir('reports/loadTest').get().asFile
+    outputs.upToDateWhen { false }
+    shouldRunAfter tasks.named('test')
 }
 
 checkstyle {

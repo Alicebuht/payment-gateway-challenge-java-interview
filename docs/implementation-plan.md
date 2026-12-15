@@ -156,8 +156,8 @@ claimed result has verification evidence. Do not open a PR against `cko-recruitm
 
 - Validate external review findings against the current code, contract, and remote default
   branch. Keep changes isolated on `P6/payment-gateway`; do not commit, merge, or push.
-- Allocate an attempt UUID before the bank call. Return safe failure metadata with an
-  explicit unknown outcome and no automatic-retry recommendation, without storing a payment.
+- Allocate an attempt UUID before the bank call. Mark ambiguous failures as unknown and
+  distinguish connection setup failures. Do not retry automatically or store a failed attempt.
 - Classify unconfirmed I/O/dropped responses as 502 while preserving timeout and recognized
   availability categories. Do not pretend exception text proves whether money moved.
 - Emit one safe WARN per bank failure with attempt UUID, controlled reason, and monotonic
@@ -167,8 +167,26 @@ claimed result has verification evidence. Do not open a PR against `cko-recruitm
 - Keep the documented expiry assumption and useful security regressions. Confirm clean build
   and simulator smoke; report any remaining submission action explicitly.
 
-Done when: bank failures are observable and explicitly unconfirmed, tests prove one attempt
+Done when: bank failures have diagnostic references and retry guidance, tests prove one attempt
 and no save, diagnostics contain no card data, and the final handoff matches the delivered code.
+
+### P7 - Modest concurrency protection and local load tests
+
+- Keep the in-memory repository and completed-payment retention behavior.
+- Bound simultaneous payment processing with a configurable, nonblocking semaphore. Return
+  a safe 503 before the bank when full; do not queue or automatically retry payments.
+- Distinguish local admission failure (`outcomeUnknown: false`, `retryable: true`) from
+  unconfirmed bank failures. Sample busy IDs at INFO. Keep GET outside the admission limit.
+- Test permit recovery after bank/programming failures, concurrent rejection before bank
+  calls, validation ordering, lookup availability, and startup validation of the limit.
+- Add an opt-in `loadTest` Gradle task using existing Java/JUnit tools and owned loopback
+  HTTP servers. Measure healthy mixed traffic, slow-bank overload, and recovery; report
+  throughput, p50/p95/p99 POST/GET latency, statuses, and observed bank concurrency.
+- Keep measurement runs separate from normal `check` and retain the quality gates on their
+  source. Document workload details and local measurement limits without claiming an SLA.
+
+Done when: normal checks pass, the load run proves the configured limit and safe shedding,
+all GETs succeed, recovery works, and the decision log/handoff record actual measurements.
 
 ## Acceptance matrix
 
@@ -191,7 +209,8 @@ exercise one complete POST -> stored result -> GET flow through the application 
 | Bank result | True -> Authorized; false with empty authorization code -> Declined | Bank client + service |
 | Bank response validity | HTTP 200 only; actual boolean decision; authorized code required; malformed/coerced/trailing JSON rejected | Bank client |
 | Bank configuration | Configured base path preserved; positive finite connect/read timeouts; unsafe URL or unlimited/overflowed timeout fails startup | Configuration + bank client |
-| Technical failure | Bank 503/recognized setup failure -> 503; timeout -> 504; other statuses, malformed/lost responses, and unclassified I/O -> 502; attempt reference, unknown outcome, no save/retry | Client + HTTP mapping + real transport |
+| Technical failure | Setup failure -> 503 retryable. Upstream 503 -> 503 unknown. Local timeout -> 504 unknown. Other bad or lost responses -> 502 unknown. No save or automatic retry | Client + HTTP mapping + real transport |
+| Processing capacity | Configurable positive limit; overflow -> 503 with known unprocessed outcome; no bank call/write; permits recovered after failure; lookup/validation preserved | Service + HTTP integration + opt-in load |
 | Failure diagnostics | One WARN per typed bank failure; matching attempt UUID, controlled reason, nonnegative elapsed milliseconds; no PAN/CVV, raw bank data, or throwable | Service + HTTP/log capture |
 | Round trip | Both final outcomes retrievable with matching ID and all required safe fields | Application integration |
 | Last four | Synthetic card ending `0001` returns the string `"0001"` on POST and GET | Application integration |
