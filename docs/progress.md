@@ -4,171 +4,116 @@ Updated: 2026-12-15 (Europe/Tallinn).
 
 ## Current state
 
-- User authorized the P4 review fixes, with regression tests and updated documentation.
-- Branch: `P4/payment-gateway`; P4 is committed at `d3e01be` on top of `e8acc91` (P3 merge).
-  The checkout and Git index were clean when this fix session began. Check live Git before
+- User authorized fixing the P5/full-implementation review finding, with regression tests and
+  updated documentation. Branch: `P5/payment-gateway`, based on committed P5 at `40a5bb2`.
+  The checkout and index were clean when this fix session began. Check live Git before
   continuing; these identifiers are a session snapshot.
-- P4 is implemented and verified: explicit rejected responses, safe validation details,
-  technical bank HTTP mapping, and safe malformed-ID/not-found responses.
-- The review's malformed-ID logging finding is fixed and verified on embedded Tomcat.
-- This session's review fixes remain uncommitted. No commits, pushes, pull requests, or
-  staging changes were made.
+- P0-P5 and the final review fix are implemented and verified. The outstanding JDK bank-header
+  logging path is now guarded, including when root logging is DEBUG/TRACE.
+- This session's fixes remain uncommitted. No commits, pushes, pull requests, or staging
+  changes were made. No blocker remains for the requested fix.
 
 ## Implementation checklist
 
-- [x] P0: inspect assignment/starter/simulator, establish baseline, prepare plan.
-- [x] P1: safe models, strict JSON handling, and request validation.
-- [x] P1 review fixes: dependencies, JSON completion, handoff, and regression tests.
-- [x] P2: acquiring bank client, validated configuration, and deterministic contract tests.
-- [x] P2 review fixes: numeric-header sanitization and response-read timeout classification.
-- [x] P3: POST processing, safe storage, and GET round trips.
-- [x] P3 review fixes: response negotiation before processing and framework logging guards.
-- [x] P4: complete rejection/technical-error contracts and HTTP boundary coverage.
-- [x] P4 review fixes: GET negotiation and sensitive Spring/Tomcat request logging guards.
-- [ ] P5: full runnable README, simulator demo, and final review.
+- [x] P0: baseline, assignment/simulator inspection, plan, decisions, and working instructions.
+- [x] P1: safe models, strict JSON handling, and clock-based validation; review fixes.
+- [x] P2: acquiring-bank client, finite configuration, technical failures; review fixes.
+- [x] P3: POST processing, safe storage, GET round trips, negotiation/logging fixes.
+- [x] P4: explicit rejection, safe details, HTTP mappings, malformed-ID/server logging fixes.
+- [x] P5: runnable README, shell-specific examples, final clean build, simulator demonstration.
+- [x] P5 review fix: real JDK transport logging guard and full-context regression coverage.
 
-See [the plan](implementation-plan.md) for acceptance checks and
-[design decisions](decisions.md) for contracts, assumptions, and trade-offs.
+See [the plan](implementation-plan.md) for requirements and acceptance checks, and
+[design decisions](decisions.md) for the delivered contracts and tradeoffs.
 
-## P4 review fixes
+## This session's changes
 
-- GET now declares JSON, matching POST. XML/plain-text/PDF-only `Accept` headers return 406
-  before UUID conversion or repository access. This prevents a failed JSON exception response
-  from falling back to framework warnings containing the raw ID. Missing `Accept`, JSON,
-  and wildcard requests preserve normal 200/400/404 outcomes.
-- Held the production dispatcher at INFO to prevent raw-URI DEBUG/TRACE logging. Actual root
-  TRACE checks also exposed Tomcat's `Http11InputBuffer` and `AuthenticatorBase`; both exact
-  categories are guarded at INFO. The two existing MVC guards remain in place.
-- Added 42 embedded-server cases for malformed/blank/unknown IDs, authorized/declined records,
-  incompatible/supported media types, and parent web/root DEBUG and TRACE. Tests capture
-  gateway/server events and exception text, require other verbose web events to remain active,
-  and restore logger state. All GETs prohibit bank calls/writes; incompatible formats also
-  prohibit repository reads. The test caller's wire logger is quieted only in test configuration.
-- Updated the API documentation, acceptance matrix, and
-  [D15](decisions.md#d15---p4-lookup-negotiation-and-request-logging). No dependency, analysis
-  exclusion, production repository API, or exception-body change was needed.
-
-## P4 implementation retained
-
-- Added immutable `RejectedPaymentResponse` and `ValidationError` records. Invalid POST bodies
-  return HTTP 400, `status: Rejected`, and the fixed message `Payment request is invalid`.
-  There is no ID or payment record.
-- Validation errors expose only API field names and application-controlled messages. Java
-  names map to snake_case; `expiry` represents combined month/year violations. Details are
-  deduplicated and sorted, and the response defensively copies its list. Rejected values,
-  binding results, constraint attributes, and exception diagnostics are excluded.
-- JSON syntax/type/coercion/overflow failures return the same rejected status/message without
-  field details. Both validation and binding failures stop before a bank call or save.
-- Mapped sanitized bank reasons: unavailable -> 503, local timeout -> 504, invalid response
-  -> 502. Technical errors have a fixed message only, without a payment status or ID.
-  The existing bank client and service retain their single-attempt/no-save behavior.
-- Added fixed-message HTTP 400 handling for unparseable payment IDs. A whitespace-only ID
-  becomes a missing variable after conversion in Spring 6.0.13; its initial targeted case
-  exposed HTTP 500 and now explicitly returns 400. Genuine missing bindings retain 500
-  with a generic message, and the existing unknown-ID 404 body remains `Page not found`.
-- Removed application stack-trace logging for expected not-found outcomes. Preserved the
-  P3 JSON-response negotiation gate and class-level INFO guards on sensitive MVC diagnostics.
-- Added 105 full-context API cases for required/null/blank fields, validation boundaries,
-  class-level expiry errors, deterministic field details, scalar/overflow/document errors,
-  next-month rollover/long amounts, bank statuses and transport failures, invalid bank bodies
-  and headers, response-read timeout, malformed IDs, and unknown IDs. Rejections permit no
-  bank request; technical failures expect exactly one. All unsuccessful paths prohibit writes.
-- Shared the fixed UTC test configuration between the processing/error integration classes.
-  Existing success, GET, verbose-log, and masking regressions remain active. No production
-  repository API, dependency, framework/tool upgrade, or analysis exclusion was added.
-- Updated README error examples and decisions. See
-  [D14](decisions.md#d14---p4-rejection-details-and-technical-http-failures).
-
-## Existing behavior retained
-
-- Strict JSON scalar/document handling; required fields; ASCII PAN/CVV rules; GBP/USD/EUR;
-  positive long amounts; strictly future combined expiry; maximum expiry year 9999.
-- POST creates authorized and declined records only after a definitive bank decision,
-  returning HTTP 201 and a relative `Location`. GET returns the same seven safe fields
-  without another bank call. In-memory records remain immutable and process-local.
-- The bank client retains finite configurable timeouts, strict bank decisions, no retries,
-  and sanitized exceptions without raw bank bodies/causes. An upstream HTTP 504 maps to 502;
-  a local transport/read timeout maps to 504. See
-  [D10](decisions.md#d10---p2-transport-configuration-and-safe-technical-failures) and
-  [D11](decisions.md#d11---p2-response-reading-failures).
-- Unsupported POST/GET response formats fail before binding, repository access, bank/write.
-  Five sensitive Spring/Tomcat logger categories stay at INFO when parent/root logging is
-  DEBUG/TRACE. Retain these guards when changing settings. See
-  [D15](decisions.md#d15---p4-lookup-negotiation-and-request-logging).
-- Tomcat core, EL, and WebSocket remain constrained to 10.1.63; the test-only loopback trailer
-  regression remains in place. See [D9](decisions.md#d9---fix-the-p1-review-findings).
+- Held the exact `sun.net.www.protocol.http.HttpURLConnection` category at INFO. The JDK
+  previously logged raw response headers before the client could sanitize the resulting
+  exception. Existing Spring/Tomcat guards, other verbose diagnostics, warnings, and errors
+  remain available. No payment-processing or HTTP-error contract changed.
+- Added `PaymentBankTransportIntegrationTest`: a real JDK HTTP server bound to loopback on a
+  random port returns a malformed Content-Type containing synthetic PAN/CVV. The production
+  HTTP client is exercised through MockMvc/controller/service; only the repository is spied.
+  No `MockRestServiceServer` bypasses transport logging.
+- At root INFO/DEBUG/TRACE, the regression requires safe 502 JSON, no Location/ID or repository
+  interaction, exactly one bank request, and no sensitive header data in log events/exception
+  diagnostics. DEBUG/TRACE cases also require other verbose Spring events to remain active.
+  The fixed clock, synchronized log snapshot, logger restoration, and bank shutdown keep tests
+  deterministic and independent of Docker/external bank services.
+- Updated README, the acceptance matrix, and
+  [D17](decisions.md#d17---p5-jdk-bank-transport-logging-guard). No dependency, analysis exclusion,
+  production Java/API, simulator configuration, or repository API was added or changed.
 
 ## Verification
 
-With JDK 17, the full check passed:
+The new targeted class reproduced the finding before the production guard: INFO passed;
+DEBUG and TRACE failed on the JDK header diagnostic (**two failures among three cases**).
+After adding the guard, all three cases passed in the full clean build:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
-.\gradlew.bat check --no-daemon --offline
+.\gradlew.bat clean build --no-daemon --offline
 ```
 
-- **414 tests across twelve classes**, with zero failures, errors, or skips. The 42 new
-  lookup regressions extend the 372-test P4 baseline; all previous phase tests remain green.
-- Before the production fix, the initial targeted class reproduced 19 failures among 34 cases.
-  All 34 passed after the fix; eight further combinations also verify incompatible formats
-  under verbose logging. The first full check found one overlong test line and an overly
-  broad helper exception declaration; both were corrected without exclusions.
-- `checkstyleMain`, `checkstyleTest`, `spotbugsMain`, and `spotbugsTest` passed. Both SpotBugs
-  reports confirm FindSecBugs is enabled, with zero unexcluded findings, analysis errors,
-  or missing classes. Production checks passed after the code changes; the final command
-  reused those unchanged results and reran all tests and test-code analysis after corrections.
-- Documentation links/anchors, changed-file whitespace/EditorConfig, Java line lengths,
-  and `git diff --check` were verified. The Git index remains empty and HEAD is still `d3e01be`.
-- `.editorconfig`, `imposters/`, dependencies, and framework/tool versions remain unchanged.
-- Tests require no Docker or live bank; the new server binds only to loopback on a random
-  port. Final `clean build` and the live simulator smoke sequence remain P5. No complete
-  dependency CVE audit was performed.
+- **PASS: 417 tests across thirteen classes**, zero failures, errors, or skips. The three new
+  real-transport cases extend the 414-test P5 baseline.
+- **PASS:** Checkstyle and SpotBugs/FindSecBugs for production/test code, with zero findings,
+  analysis errors, or missing classes. All twelve build tasks executed after `clean`.
+- Executable and plain JARs were produced under `build/libs/`. The executable JAR was used for
+  the post-fix simulator smoke below. JDK 17.0.8 and wrapper 8.2.1 were used here.
+- Local documentation links/anchors, Markdown fences, changed-file formatting/EditorConfig,
+  and `git diff --check` were verified. The Git index remains empty and HEAD is `40a5bb2`.
+- `.editorconfig`, `imposters/`, `docker-compose.yml`, dependencies, production Java, and analysis
+  filters remain unchanged. No global JDK, execution-policy, or Git settings were changed.
 
-Targeted lookup regressions:
+Targeted regression command:
 
 ```powershell
-.\gradlew.bat test --tests '*PaymentLookupIntegrationTest' --no-daemon --offline
+.\gradlew.bat test --tests '*PaymentBankTransportIntegrationTest' --no-daemon --offline
 ```
 
-## Quality/security checks
+## Post-fix simulator smoke
 
-`check`/`build` run Checkstyle and SpotBugs with FindSecBugs for production and test code;
-findings fail verification. Filters remain limited to endpoint inventory, deliberate shared
-constructor injection, and one exact loopback protocol-test method. The native application
-BOM isolates analysis dependencies. See [D8](decisions.md#d8---local-quality-and-security-gates)
-and the [README](../README.md#quality-and-security-checks) for rationale and reports.
+Docker Engine 25.0.3 was running; no simulator container existed. Ran the unchanged
+`bbyars/mountebank:2.8.1` simulator with `docker compose up -d bank_simulator` and the rebuilt
+executable JAR bound to `127.0.0.1:8091`, using the default bank URL `http://localhost:8080`.
+Port 8090 belonged to another process and was left untouched. Generated expiry: **01/2027**.
 
-## Local environment
+| Scenario | Actual outcome | Bank interaction |
+| --- | --- | --- |
+| Ending 1 | 201 Authorized; exact POST/GET equality | One POST call; none for GET |
+| Endings 2/4/6/8 | Four 201 Declined responses; exact POST/GET equality | One call per POST; none for GET |
+| Ending 0 | 503, fixed unavailable message, no ID/Location | One call |
+| Invalid card | 400 Rejected, no ID/Location | None |
+| Unknown UUID | 404, `Page not found` | None |
 
-The shell defaults to Java 8 through `JAVA_HOME`; select the installed JDK 17 at
-`C:\Program Files\Java\jdk-17` in the current PowerShell process as above. README supplies
-Git Bash syntax. The ignored IntelliJ Gradle setting selects SDK `17`; project SDK and
-Gradle JVM are separate settings. Reload Gradle after changing the latter.
+**All thirteen live checks passed**, making exactly six bank requests as measured by the
+simulator counter. All final outcomes contained exactly the seven safe fields, matching
+metadata, a gateway UUID, and leading-zero last-four strings. Prior P5 verification also
+covered all five odd endings, negotiation, binding errors, OpenAPI/Swagger, bank shutdown,
+PowerShell 7, and Git Bash; those broader runs remain historical evidence for `40a5bb2`.
 
-Previous IDE plugin imports cleared after **Sync All Gradle Projects**; the Checkstyle DTD
-was registered with **Alt+Enter > Fetch external resource**. No inspection was disabled.
+Stopped the owned gateway process and ran `docker compose down` to remove this session's
+simulator container/network. The original process on 8090 was preserved; Docker Desktop
+remains running. Current ignored smoke summaries are in `build/p5-review-smoke-results.json`
+and gateway logs in `build/p5-review-gateway.*.log`. The clean build removed the older P5
+ignored artifacts; these current files contain no raw bank response or full request body.
 
-## Next task
+## Scope and next task
 
-When P5 is requested:
+The assignment's functional requirements remain covered. Storage is immutable, thread-safe,
+process-local, and non-durable. Repeated POSTs are independent attempts; a bank outcome may
+be unknown after a lost response/crash. Idempotency, durable reconciliation, database
+infrastructure, merchant authentication, and deployment remain outside the assessment scope.
+No load test or complete dependency CVE audit was performed.
 
-- Complete README startup instructions for JDK 17, wrapper commands, the unchanged Docker
-  simulator, gateway port 8090, bank port 8080, environment overrides, and OpenAPI.
-- Add copyable synthetic authorized/declined/unavailable/rejected and GET examples. Generate
-  a future expiry when preparing runnable examples. Include unsupported response negotiation
-  and the error shapes now implemented in P4.
-- Run `clean build`, including all quality/security checks. If Docker is available, run the
-  supplied simulator smoke sequence: odd final digit -> create + retrieve; 2/4/6/8 -> declined
-  + retrieve; 0 -> 503; invalid input -> rejected; unknown ID -> 404. Record actual outcomes.
-- Inspect the final diff for leaked data, unnecessary dependencies, and unrelated changes.
-  Review the in-memory/unknown-bank-outcome limitations and align decisions with the result.
-- Follow the recruiter's submission instructions. Do not push or open a PR against
-  `cko-recruitment`, and do not commit unless the user asks.
+The inherited shell `JAVA_HOME` points to Java 8. Select the installed JDK 17 for each shell;
+README sets both `JAVA_HOME` and `PATH` for wrapper/direct-JAR use and separates PowerShell
+from Bash syntax. The earlier optional Windows PowerShell 5.1 script-file probe was blocked
+by local execution policy; no policy was changed. PowerShell 7 and Git Bash demos were
+verified during P5 and were not repeated for this logger-only fix.
 
-No additional user input blocks the next phase; continue within the scope the user authorizes.
-
-## Handoff format for subsequent sessions
-
-Replace this snapshot instead of appending a transcript. Record branch and scope, completed
-slices, exact verification commands/results, blockers, and the next concrete task. Keep
-implementation state here and rationale in the decision log.
+Next: review this fix's diff and prepare submission when requested. A suitable commit subject
+is `fix: prevent sensitive bank headers from reaching transport logs`. Do not commit unless
+asked, or push/open a pull request against `cko-recruitment`. No implementation phase is pending.

@@ -1,99 +1,233 @@
-# Instructions for candidates
+# Payment gateway assessment
 
-This is the Java version of the Payment Gateway challenge. If you haven't already read this [README.md](https://github.com/cko-recruitment/) on the details of this exercise, please do so now.
-
-## Implementation planning
-
-The take-home plan and AI continuation context are documented here:
-
-- [Implementation plan](docs/implementation-plan.md): requirements, implementation slices, and tests.
-- [Design decisions](docs/decisions.md): API contract, assumptions, and tradeoffs.
-- [Progress and continuation](docs/progress.md): current state, verification, and the next task.
-- [AI working instructions](AGENTS.md): context and workflow for future coding sessions.
+A Java 17 / Spring Boot 3.1.5 gateway that validates card payments, calls the supplied
+acquiring-bank simulator once, and stores authorized or declined outcomes for retrieval.
+Only the last four card digits and the required payment metadata are stored and returned.
 
 ## Requirements
-- JDK 17
-- Docker
 
-## Quality and security checks
+- JDK 17. Use the checked-in Gradle 8.2.1 wrapper rather than a system Gradle installation.
+- Docker with Docker Compose v2 for the bank simulator and live demo. Automated tests run
+  without Docker or a live bank.
+- PowerShell or Bash; the demo uses `curl.exe` on Windows and `curl` on macOS/Linux/Git Bash.
+- Network access for the first Gradle dependency download and Docker image pull.
 
-Run the checked-in wrapper with JDK 17:
+Run commands from the repository root. The examples below use synthetic cards only.
+
+## Build and run
+
+### 1. Select JDK 17 and build
+
+PowerShell, adjusting the JDK path for your installation:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
-.\gradlew.bat check --no-daemon
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+java -version
+.\gradlew.bat --version
+.\gradlew.bat clean build --no-daemon
 ```
 
-On macOS/Linux, use `./gradlew check`. The first run downloads the pinned analysis tools.
-No analysis server, token, or running Docker service is needed.
-
-For Git Bash on this Windows machine, select the JDK with Bash syntax:
+Git Bash on this Windows machine:
 
 ```bash
 export JAVA_HOME='/c/Program Files/Java/jdk-17'
 export PATH="$JAVA_HOME/bin:$PATH"
-./gradlew check
+./gradlew --version
+./gradlew clean build --no-daemon
 ```
 
-For IntelliJ IDEA, set **Settings > Build, Execution, Deployment > Build Tools > Gradle >
-Gradle JVM** to the installed JDK 17, then reload the Gradle project. The project SDK and
-Gradle JVM are separate settings. An error saying the consumer needs Java 8 means Gradle
-itself is still running on Java 8; `sourceCompatibility = '17'` does not select its JVM.
+On macOS/Linux, select your installed JDK 17 and run the same `./gradlew` commands.
+The wrapper's `--version` output must report JVM 17. Build runs tests, Checkstyle, and
+SpotBugs with FindSecBugs, and produces executable and plain JARs under `build/libs/`.
 
-If IntelliJ reports unresolved plugin imports, run **Sync All Gradle Projects** from its
-Gradle window or **Find Action** (`Ctrl+Shift+A`) after selecting JDK 17. If the Checkstyle
-XML reports an unregistered DTD or undeclared `module`/`property` elements, put the caret
-on its DTD URL and choose **Alt+Enter > Fetch external resource**. This registers the schema
-for IDE validation; the Gradle Checkstyle task already resolves its bundled DTD.
+### 2. Start the bank simulator
 
-`check` runs:
+Start Docker Desktop/the Docker daemon, then run in either shell:
 
-- All automated tests.
-- Checkstyle on production and test Java: imports, braces, whitespace, indentation, and
-  100-character lines, following the starter's formatting conventions.
-- SpotBugs with FindSecBugs on production and test bytecode: bug and security patterns,
-  including low-confidence findings. Any reported finding fails verification.
+```text
+docker compose up -d bank_simulator
+docker compose ps bank_simulator
+```
 
-To run only analysis, use
-`.\gradlew.bat checkstyleMain checkstyleTest spotbugsMain spotbugsTest`.
-Inspect the HTML/XML reports under `build/reports/checkstyle/` and `build/reports/spotbugs/`;
-the test report is `build/reports/tests/test/index.html`. `build` also runs these checks.
+The first run pulls `bbyars/mountebank:2.8.1`. The checked-in `docker-compose.yml` and
+`imposters/` configure the simulator; no gateway-side card-ending rules are used.
 
-Checkstyle reports issues; use the IDE's existing `.editorconfig` settings to fix formatting.
-Do not change `.editorconfig` or the bank simulator to satisfy a check. Review a potential
-false positive before adding a narrowly scoped, explained exclusion.
+| Service | Default port | Purpose |
+| --- | --- | --- |
+| Gateway | 8090 | `POST /payment`, `GET /payment/{id}`, OpenAPI |
+| Bank simulator | 8080 | Bank `POST /payments` |
+| Simulator administration | 2525 | Mountebank administration; not the gateway API |
 
-These are source/bytecode checks; dependency CVE auditing and code review are separate.
+### 3. Start the gateway in another terminal
 
-Sensitive Spring MVC and Tomcat request diagnostics are held at INFO, including when
-parent/root logging is DEBUG or TRACE. Retain these class-level guards when changing logging
-settings; see [the logging decisions](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging).
+Select JDK 17 in this terminal too. Choose one startup method and leave it running.
 
-The embedded Tomcat modules are constrained to 10.1.63 as a targeted security update to
-the starter. A local HTTP regression test covers valid and malformed chunked-request trailers;
-normal tests still need no bank simulator or Docker. The shared Jackson mapper also rejects
-extra values or garbage after a JSON document. See [the review decisions](docs/decisions.md#d9---fix-the-p1-review-findings)
-for the dependency choice and the limits of this verification.
+PowerShell:
 
-## Payment API
+```powershell
+.\gradlew.bat bootRun --no-daemon --args='--server.address=127.0.0.1'
+```
+
+Bash:
+
+```bash
+./gradlew bootRun --no-daemon --args='--server.address=127.0.0.1'
+```
+
+Or run the executable JAR produced by the build, in either shell:
+
+```text
+java -jar build/libs/payment-gateway-challenge-java-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1
+```
+
+The examples bind the gateway to loopback. If 8090 is occupied, append `--server.port=8091`
+to the JAR command, or include it inside the wrapper's `--args` string. Change the demo's
+`gateway` variable to match. Do not start both startup methods on the same port.
+
+Open [Swagger UI](http://localhost:8090/swagger-ui/index.html) or
+[OpenAPI JSON](http://localhost:8090/v3/api-docs) after startup. Change the port if overridden.
+
+## Demo
+
+Use one shell's complete example below in a third terminal while both services are running.
+Both examples generate January of next year in UTC, so the expiry remains in the future.
+The simulator selects outcomes from the final card digit:
+
+| Synthetic card/input | Expected POST result |
+| --- | --- |
+| `0000000000000001` (or any odd final digit) | 201, `Authorized`, ID and safe metadata |
+| `0000000000000002` (also endings 4/6/8) | 201, `Declined`, ID and safe metadata |
+| `0000000000000000` | 503, `Acquiring bank is unavailable`, no ID |
+| `invalid` | 400, `Rejected`, safe validation details, no bank call or ID |
+
+### PowerShell
+
+`Invoke-WebRequest` captures successful response headers for retrieval. The error examples
+use `curl.exe` to show status and body without PowerShell treating expected HTTP errors as
+exceptions. Piping JSON into curl preserves its quotes across Windows PowerShell and PowerShell 7.
+
+```powershell
+$gateway = 'http://localhost:8090'
+$expiryYear = [DateTime]::UtcNow.Year + 1
+$headers = @{ Accept = 'application/json' }
+
+function New-DemoPayment([string]$CardNumber) {
+  @{
+    card_number = $CardNumber
+    expiry_month = 1
+    expiry_year = $expiryYear
+    currency = 'GBP'
+    amount = 100
+    cvv = '012'
+  } | ConvertTo-Json -Compress
+}
+
+# Authorized: 201, Location, and the same seven safe fields on GET.
+$authorized = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$gateway/payment" `
+  -Headers $headers -ContentType 'application/json' `
+  -Body (New-DemoPayment '0000000000000001')
+$authorized.StatusCode
+$authorized.Headers.Location
+$authorized.Content
+Invoke-RestMethod -Uri "$gateway$($authorized.Headers.Location)" -Headers $headers |
+  ConvertTo-Json
+
+# Declined: also 201, with its own retrievable ID.
+$declined = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$gateway/payment" `
+  -Headers $headers -ContentType 'application/json' `
+  -Body (New-DemoPayment '0000000000000002')
+$declined.StatusCode
+$declined.Content
+Invoke-RestMethod -Uri "$gateway$($declined.Headers.Location)" -Headers $headers |
+  ConvertTo-Json
+
+# Bank unavailable (503), then invalid input (400 Rejected).
+foreach ($cardNumber in '0000000000000000', 'invalid') {
+  New-DemoPayment $cardNumber |
+    curl.exe -sS -i -H 'Content-Type: application/json' -H 'Accept: application/json' `
+      --data-binary '@-' "$gateway/payment"
+}
+
+# Malformed ID: 400. Unknown valid UUID: 404.
+curl.exe -sS -i -H 'Accept: application/json' "$gateway/payment/not-a-uuid"
+curl.exe -sS -i -H 'Accept: application/json' `
+  "$gateway/payment/00000000-0000-0000-0000-000000000000"
+
+# Unsupported response format: 406 before ID conversion or a bank call.
+curl.exe -sS -i -H 'Accept: application/xml' "$gateway/payment/not-a-uuid"
+New-DemoPayment '0000000000000001' |
+  curl.exe -sS -i -H 'Content-Type: application/json' -H 'Accept: application/xml' `
+    --data-binary '@-' "$gateway/payment"
+```
+
+### Bash (macOS, Linux, or Git Bash)
+
+The GET follows the relative `Location` from each successful POST; no JSON parser is required.
+
+```bash
+gateway='http://localhost:8090'
+expiry_year=$(( $(date -u +%Y) + 1 ))
+
+post_payment() {
+  curl -sS -i -w '\n' -H 'Content-Type: application/json' -H 'Accept: application/json' \
+    --data-binary @- "$gateway/payment" <<JSON
+{"card_number":"$1","expiry_month":1,"expiry_year":$expiry_year,
+ "currency":"GBP","amount":100,"cvv":"012"}
+JSON
+}
+
+# Authorized and declined: each POST returns 201, each GET returns identical safe metadata.
+for card in '0000000000000001' '0000000000000002'; do
+  response=$(post_payment "$card")
+  printf '%s\n' "$response"
+  location=$(printf '%s\n' "$response" |
+    awk 'tolower($1)=="location:" {sub(/\r$/, "", $2); print $2; exit}')
+  curl -sS -i -w '\n' -H 'Accept: application/json' "$gateway$location"
+done
+
+post_payment '0000000000000000' # 503: bank unavailable
+post_payment 'invalid'          # 400: Rejected
+curl -sS -i -w '\n' -H 'Accept: application/json' "$gateway/payment/not-a-uuid" # 400
+curl -sS -i -w '\n' -H 'Accept: application/json' \
+  "$gateway/payment/00000000-0000-0000-0000-000000000000" # 404
+curl -sS -i -w '\n' -H 'Accept: application/xml' "$gateway/payment/not-a-uuid" # 406
+```
+
+Stop the gateway with **Ctrl+C** in its terminal. Stop/remove this Compose project's simulator
+and network when finished:
+
+```text
+docker compose down
+```
+
+## API contract
 
 | Route | Behavior |
 | --- | --- |
-| `POST /payment` | Validates the request, calls the bank once, stores an authorized or declined outcome, and returns HTTP 201 with `Location: /payment/{id}`. |
-| `GET /payment/{id}` | Returns the stored safe payment details without calling the bank. |
+| `POST /payment` | Validates, calls the bank once, stores a definite outcome, returns 201 with relative `Location`. |
+| `GET /payment/{id}` | Returns the same stored payment with 200; no bank call. |
 
-POST and GET responses use `application/json`. Requests naming only incompatible response
-media types receive HTTP 406 before ID conversion, repository lookup, bank calls, or payment
-creation. Missing `Accept`, JSON, and wildcard requests are supported. With these supported
-formats, malformed IDs return 400 and unknown IDs return 404 as described below.
+Both routes produce `application/json`. Missing `Accept`, JSON, and wildcard requests are
+supported. Incompatible response formats return 406 before validation, ID conversion,
+repository access, or bank calls. The body schemas below describe supported JSON responses;
+406 does not promise a JSON error body.
 
-The [request and response examples](docs/decisions.md#d2---gateway-http-and-json-contract)
-define the JSON fields. Stored/returned payments contain a gateway UUID, status, last four
-digits, expiry month/year, currency, and amount. Full card numbers, CVVs, and bank codes stay
-out of storage and responses. Records are held in memory and disappear when the app restarts.
+All six input fields are required: `card_number`, `expiry_month`, `expiry_year`, `currency`,
+`amount`, and `cvv`.
+PAN and CVV must be strings of 14-19 and 3-4 ASCII digits respectively. Expiry month is 1-12,
+year is at most 9999, and the combined expiry must be strictly after the current UTC month.
+Currencies are exactly `GBP`, `USD`, and `EUR`. Amount is a positive integer in minor units,
+from 1 through Java's `Long.MAX_VALUE`. Expiry and amount must use integer JSON tokens; numeric
+strings, fractions, and overflow are rejected for those fields. Extra JSON documents are also
+rejected. Leading zeroes are preserved; no Luhn or card-brand rule is added.
 
-Invalid payment bodies return HTTP 400 with `status: Rejected` and no payment ID. Validation
-errors include safe field details; `expiry` represents the combined expiry month/year rule:
+Authorized and declined responses contain exactly `id`, `status`, `cardNumberLastFour`,
+`expiryMonth`, `expiryYear`, `currency`, and `amount`. CVV, full PAN, and bank authorization
+codes are absent. See [the JSON examples](docs/decisions.md#d2---gateway-http-and-json-contract).
+
+Invalid POST bodies return 400 with `status: Rejected` and no ID. Validation failures expose
+only controlled messages and API field names; `expiry` represents the combined expiry rule:
 
 ```json
 {
@@ -103,56 +237,83 @@ errors include safe field details; `expiry` represents the combined expiry month
 }
 ```
 
-Malformed JSON and wrong JSON types omit `errors`. Rejected values and parser diagnostics
-are excluded from responses. Rejected requests do not reach the bank or create a record.
+Malformed JSON and wrong types use the same status/message and omit `errors`. Rejected
+requests do not reach the bank or create a record.
 
-| Error | HTTP status | Safe message |
+| Error | HTTP status | Message |
 | --- | --- | --- |
-| Unparseable or blank payment ID | 400 | `Payment ID is invalid` |
-| Unknown payment ID | 404 | `Page not found` |
-| Bank unavailable or connection failure | 503 | `Acquiring bank is unavailable` |
+| Unparseable/blank payment ID | 400 | `Payment ID is invalid` |
+| Unknown payment UUID | 404 | `Page not found` |
+| Bank 503 or connection failure | 503 | `Acquiring bank is unavailable` |
 | Local bank connection/read timeout | 504 | `Acquiring bank request timed out` |
 | Other bank status or invalid bank response | 502 | `Acquiring bank returned an invalid response` |
 
-Lookup and technical errors contain only `message`. Technical failures are not declines;
-they create no record and are not retried. See [the error decisions](docs/decisions.md#d14---p4-rejection-details-and-technical-http-failures).
+Lookup and technical errors contain only `message`. An upstream HTTP 504 maps to 502;
+504 identifies a local transport timeout. Technical failures have no payment status or ID,
+create no record, and are not retried. See [the error decisions](docs/decisions.md#d6---errors-and-rejection-semantics).
 
-## Bank client configuration
+## Configuration
 
-| Property | Environment override | Default |
+| Environment variable | Default | Meaning |
 | --- | --- | --- |
-| `bank.base-url` | `BANK_BASE_URL` | `http://localhost:8080` |
-| `bank.connect-timeout` | `BANK_CONNECT_TIMEOUT` | `2s` |
-| `bank.read-timeout` | `BANK_READ_TIMEOUT` | `5s` |
+| `SERVER_PORT` | `8090` | Gateway port; update demo/OpenAPI URLs if changed. |
+| `BANK_BASE_URL` | `http://localhost:8080` | Bank base URL; client appends `/payments`, preserving any base path. |
+| `BANK_CONNECT_TIMEOUT` | `2s` | Finite connection timeout. |
+| `BANK_READ_TIMEOUT` | `5s` | Finite response-read timeout. |
 
-The client appends `/payments` to the base URL, including any configured base path. Use an
-HTTP(S) URL without credentials, query, or fragment. Timeouts accept duration units such as
-`250ms` or `5s` and must be between 1ms and 2147483647ms; invalid settings fail startup.
-The gateway remains on port 8090. Requests are not automatically retried.
+Bank URLs must be HTTP(S), without credentials, query, or fragment. Timeouts accept units such
+as `250ms` and must be between 1ms and 2147483647ms; invalid configuration fails startup.
+Set overrides before starting the gateway. PowerShell uses `$env:BANK_READ_TIMEOUT = '3s'`;
+Bash uses `export BANK_READ_TIMEOUT='3s'`. See [the transport decisions](docs/decisions.md#d10---p2-transport-configuration-and-safe-technical-failures).
 
-Run the bank tests without Docker or a live simulator:
+## Tests, quality, and security
 
-```powershell
-.\gradlew.bat test --tests '*AcquiringBankClientTest' --tests '*BankClientPropertiesTest'
-```
+PowerShell: `.\gradlew.bat check --no-daemon`. Bash: `./gradlew check --no-daemon`.
+Normal tests use fixed clocks and stubbed bank HTTP. Server and real-transport regressions
+use owned loopback servers on random ports; tests require no Docker or external bank calls.
 
-Select JDK 17 as described above. See [the transport decisions](docs/decisions.md#d10---p2-transport-configuration-and-safe-technical-failures)
-for response validation, failure categories, and handling of sensitive data.
+`clean build` includes all tests, Checkstyle on production/test Java, and SpotBugs with
+FindSecBugs on production/test bytecode. Findings fail the build. Reports are under
+`build/reports/tests/test/`, `build/reports/checkstyle/`, and `build/reports/spotbugs/`.
+Targeted bank tests: `test --tests '*AcquiringBankClientTest' --tests '*BankClientPropertiesTest'`.
+Targeted API tests: `test --tests '*Payment*IntegrationTest'` (use the wrapper and JDK 17).
 
-## Template structure
+Request and bank DTO string output is redacted. Rejected values, raw bank bodies, and upstream
+exception causes are excluded from gateway responses and diagnostics. Sensitive Spring MVC,
+Tomcat, and JDK bank-transport loggers stay at INFO when parent/root logging is DEBUG/TRACE;
+retain these exact class-level guards. See [D15](docs/decisions.md#d15---p4-lookup-negotiation-and-request-logging)
+and [D17](docs/decisions.md#d17---p5-jdk-bank-transport-logging-guard).
 
-src/ - A skeleton SpringBoot Application
+Checkstyle preserves the starter formatting rules. SpotBugs exclusions are narrow and
+explained in [D8](docs/decisions.md#d8---local-quality-and-security-gates). Embedded Tomcat
+modules are aligned at 10.1.63 with a protocol regression; see
+[D9](docs/decisions.md#d9---fix-the-p1-review-findings). These checks do not constitute a complete
+dependency CVE audit or production security assessment.
 
-test/ - Some simple JUnit tests
+For IntelliJ, choose JDK 17 under **Settings > Build, Execution, Deployment > Build Tools >
+Gradle > Gradle JVM**, then **Sync All Gradle Projects**. Project SDK and Gradle JVM are separate.
+A build requesting Java 8 usually means the wrapper/IDE still runs on Java 8. PowerShell
+`$env:JAVA_HOME` syntax does not work in Bash; use the setup for your shell above. For Checkstyle
+DTD inspection errors, use **Alt+Enter > Fetch external resource** on the DTD URL.
 
-imposters/ - contains the bank simulator configuration. Don't change this
+## Design and assessment limits
 
-.editorconfig - don't change this. It ensures a consistent set of rules for submissions when reformatting code
+Validation runs before the bank. The service stores an immutable payment only after a valid
+authorization or decline; bank wire DTOs and API/stored data remain distinct. `ConcurrentHashMap`
+provides thread-safe local storage. Amounts remain integral minor units without floating-point
+conversion. The three currencies, positive amount, and rejection of the current expiry month
+are documented assumptions in [D3](docs/decisions.md#d3---validation-boundaries).
 
-docker-compose.yml - configures the bank simulator
+Records disappear on restart and are local to one process. A bank may charge a card before a
+response is lost or the gateway stops; a technical error does not establish that no charge
+occurred. Repeating a POST creates an independent attempt. Automatic retries, idempotency,
+durable reconciliation, database infrastructure, merchant authentication, and deployment
+are outside this assessment's scope.
 
+- [Implementation plan and acceptance matrix](docs/implementation-plan.md)
+- [Design decisions and tradeoffs](docs/decisions.md)
+- [Progress and verification evidence](docs/progress.md)
+- [Working instructions for future sessions](AGENTS.md)
 
-## API Documentation
-For documentation openAPI is included, and it can be found under the following url: **http://localhost:8090/swagger-ui/index.html**
-
-**Feel free to change the structure of the solution, use a different library etc.**
+Preserve `.editorconfig` and `imposters/` when extending the solution. The original assignment
+is the [Checkout.com engineering assessment](https://github.com/cko-recruitment/).

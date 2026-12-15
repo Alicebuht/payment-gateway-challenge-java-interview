@@ -1,8 +1,8 @@
 # Design decisions and assumptions
 
-Status: P1-P4 models, validation, bank integration, payment creation/retrieval, and safe HTTP
-error contracts are implemented. The runnable demonstration and final assessment review
-remain P5 work. See [progress](progress.md) for verification and the next task.
+Status: P1-P5 models, validation, bank integration, payment creation/retrieval, safe HTTP
+error contracts, and runnable demonstration documentation are implemented. See
+[progress](progress.md) for final verification, environment details, and the next task.
 These decisions resolve gaps in the supplied assignment. They are not additional requirements
 from Checkout.com. Change a decision when the requirements or evidence warrant it, and update
 its tests and documentation together. A separate approval ceremony is not needed for each choice.
@@ -361,7 +361,8 @@ Use `MockRestServiceServer` with the production configuration for contract, stri
 error classification, single-attempt, and redaction tests. Separate configuration-binding
 tests reject unsafe URLs and unlimited/overflowed timeouts. These tests need no Docker or
 live bank. They verify the client boundary; P3 integration tests cover POST orchestration.
-P4 integration tests verify the public error responses; the simulator smoke check remains P5.
+P4 integration tests verify the public error responses; P5 separately exercises the unchanged
+simulator. See [progress](progress.md) for the actual smoke results.
 
 ## D11 - P2 response-reading failures
 
@@ -509,3 +510,54 @@ and restore logger state in `finally`. Log capture is synchronized with the serv
 The test caller's JDK HTTP-client wire logger is held at INFO in test configuration only;
 gateway/server diagnostics are captured without filtering. No dependency or analysis
 exclusion is added. See [progress](progress.md) for before/after results.
+
+## D16 - P5 runnable examples and final verification
+
+Keep startup, API examples, configuration, and assessment limits in README rather than
+introducing a demo application or extra test dependencies. Label PowerShell and Bash syntax
+separately. Set both `JAVA_HOME` and executable `PATH`: the wrapper uses the former while
+direct `java -jar` uses the latter. Generate January of the next UTC year, use synthetic cards,
+and follow the returned relative `Location` for both final outcomes. PowerShell pipes JSON
+to curl for expected HTTP errors, avoiding native-argument quoting problems; Bash prints
+response separators and extracts `Location` with the existing shell tools.
+
+The final runtime review found that generated OpenAPI advertised POST success as 200 even
+though the controller returns 201. Declare the 201 response with the existing Swagger
+`ApiResponse` annotation. This documents the established behavior without changing HTTP
+processing or adding a dependency. README includes the rejection and technical-error bodies
+and explicitly leaves the 406 body unspecified.
+
+Keep normal automated tests independent of Docker. Final verification uses `clean build`
+and a separate executable-JAR smoke run against the supplied, unchanged Docker simulator.
+Compare its request counter before and after each outcome: a valid attempt calls the bank
+once; retrieval, validation failures, and incompatible response formats do not call it.
+Check safe POST/GET equality, technical errors, OpenAPI/Swagger availability, and gateway
+logs, then stop only the demonstration resources created for the session. Record commands,
+actual results, environment overrides, and any unverified areas in [progress](progress.md).
+
+The demonstration does not expand the production scope. Process-local, non-durable storage,
+independent repeated attempts, and ambiguous bank outcomes remain deliberate assessment
+limits; no retries, idempotency, reconciliation, authentication, or deployment stack is added.
+
+## D17 - P5 JDK bank transport logging guard
+
+The final review reproduced a diagnostic path outside the existing Spring/Tomcat guards.
+The real `SimpleClientHttpRequestFactory` uses JDK `HttpURLConnection`, which logs response
+headers at FINE (bridged to DEBUG). A malformed bank header containing PAN/CVV therefore
+reached logs under root DEBUG/TRACE before the client produced its safe `INVALID_RESPONSE`.
+Default INFO logging and the sanitized API response remained safe.
+
+Hold the exact `sun.net.www.protocol.http.HttpURLConnection` category at INFO, retaining
+warnings/errors and other verbose diagnostics. This prevents the transport header dump;
+sanitizing the later exception cannot remove an earlier log event. Keep the existing transport,
+finite timeouts, single-attempt behavior, and error mapping. No dependency or analysis
+exclusion is needed. Retain the guard when changing logging settings.
+
+Add a full-context API regression with a real JDK loopback bank server and the production
+HTTP client. `MockRestServiceServer` bypasses the JDK transport and cannot detect this leak.
+At root INFO, DEBUG, and TRACE, require a safe 502, exactly one bank request, no repository
+interaction, and no synthetic PAN/CVV or raw header content in log events/exception text.
+Require other verbose Spring diagnostics to remain active. Use a fixed clock, synchronize
+log snapshots with the server thread, restore logger state in `finally`, and stop the bank
+after the class. Normal tests still require no Docker or external bank. See
+[progress](progress.md) for the before/after results.
