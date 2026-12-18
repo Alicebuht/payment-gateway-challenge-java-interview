@@ -39,7 +39,6 @@ public final class AcquiringBankClient {
         .pathSegment("payments").build(true).toUri();
   }
 
-  /** Processes a request that has already passed gateway validation. */
   public PaymentStatus processPayment(PostPaymentRequest request) {
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(MediaType.APPLICATION_JSON);
@@ -56,14 +55,14 @@ public final class AcquiringBankClient {
       if (isTimeout(exception)) {
         throw new BankClientException(Reason.TIMEOUT);
       }
-      // Other I/O failures may follow receipt by the bank; do not call them an outage.
+      // A dropped connection can leave the bank decision unknown.
       throw new BankClientException(isConnectionFailure(exception)
           ? Reason.CONNECT_FAILED : Reason.INVALID_RESPONSE);
     } catch (RestClientResponseException exception) {
       throw new BankClientException(exception.getStatusCode().value() == 503
           ? Reason.UNAVAILABLE : Reason.INVALID_RESPONSE);
     } catch (RestClientException | InvalidMediaTypeException | NumberFormatException exception) {
-      // Conversion may wrap timeouts; malformed numeric headers can expose raw values.
+      // Response parsing can wrap a timeout or expose raw header values.
       throw new BankClientException(isTimeout(exception)
           ? Reason.TIMEOUT : Reason.INVALID_RESPONSE);
     }
