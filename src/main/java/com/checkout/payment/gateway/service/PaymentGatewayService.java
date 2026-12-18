@@ -39,11 +39,9 @@ public class PaymentGatewayService {
     return paymentsRepository.get(id).orElseThrow(PaymentNotFoundException::new);
   }
 
-  /** Processes a request that has already passed gateway validation. */
   public Payment processPayment(PostPaymentRequest paymentRequest) {
     UUID attemptId = UUID.randomUUID();
     if (!processingSlots.tryAcquire()) {
-      // Sample one rejected attempt per interval, even when many workers hit the limit.
       long next = nextCapacityLog.get();
       long now = System.nanoTime();
       if (now - next >= 0
@@ -65,7 +63,6 @@ public class PaymentGatewayService {
       long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
       LOG.warn("Payment attempt failed attemptId={} reason={} elapsedMs={}",
           attemptId, failure.reason().name(), elapsedMs);
-      // Retain only the bank client's fixed message and reason, never upstream diagnostics.
       throw new PaymentAttemptException(attemptId, failure);
     } finally {
       processingSlots.release();

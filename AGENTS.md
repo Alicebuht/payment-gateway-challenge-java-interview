@@ -3,27 +3,17 @@
 ## Read first
 
 This is the Java Checkout.com payment gateway take-home assessment. Use the latest user
-request to determine scope;
-
-- [Implementation plan](docs/implementation-plan.md): requirements, slices, and acceptance checks.
-- [Design decisions](docs/decisions.md): planned API contract, assumptions, and tradeoffs.
-- [Progress](docs/progress.md): completed work, verification, blockers, and the next task.
-- [README](README.md): candidate instructions and, once implemented, running and demoing the app.
-
-Read these documents before editing. Inspect the relevant code as well; progress notes are a
-handoff, not proof that the current checkout behaves as described. If code and documentation
-disagree, resolve the difference within the current task and record the reason.
+request to determine scope. Read the [README](README.md) and inspect the relevant code
+before editing. Keep the documented API, assumptions and demo consistent with the code.
 
 ## Workflow
 
 - Check `git status --short --branch` before making changes and preserve existing user edits.
 - Use phase-based branch names such as `P1/payment-gateway`, following the user's preference.
   If the current branch is `main`, create a phase branch before editing.
-- Work through the plan in small, testable slices. Complete the scope the user authorized;
-  a checklist is not an instruction to start implementation or to stop after each slice.
+- Work in small, testable slices within the scope the user authorized.
 - Review the diff after each slice. Keep commits coherent when committing is requested.
-- Record consequential choices and their reasons in `docs/decisions.md`. Avoid a new document
-  for every class, prompt, or minor refactor.
+- Keep consequential design choices and assumptions concise in the README.
 - Do not push or open a pull request against `cko-recruitment` repositories.
 
 ## Implementation constraints
@@ -50,7 +40,7 @@ Use the checked-in Gradle wrapper with JDK 17. The installed system Gradle is no
   `.\gradlew.bat test --tests '*PaymentGatewayControllerTest'`.
 - macOS/Linux: `./gradlew check`.
 - Fix quality/security findings; do not disable failures or add broad suppression filters.
-  See README for reports and `docs/decisions.md` for any justified, narrow exclusions.
+  See the README for reports and `config/spotbugs/exclude.xml` for justified exclusions.
 - Before implementation is ready for submission: run `clean build` (including checks), then
   perform the documented simulator smoke checks if Docker is available.
 - Documentation-only changes: inspect the diff and check links and consistency. Do not add
